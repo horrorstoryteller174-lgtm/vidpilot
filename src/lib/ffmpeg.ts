@@ -4,7 +4,20 @@ import { mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { buildOverlayTexts, pickHighlightTimes, wrapOverlayText } from "./editor";
 
-const execFileAsync = promisify(execFile);
+const execFileRaw = promisify(execFile);
+
+/** Runs a child process with low priority so the web server stays responsive. */
+function runExec(
+  bin: string,
+  args: string[],
+  options?: Parameters<typeof execFileRaw>[2],
+): Promise<any> {
+  const niceValue = (process.env.FFMPEG_NICE ?? "19").trim();
+  if (niceValue && niceValue !== "0" && /^-?\d+$/.test(niceValue)) {
+    return execFileRaw("nice", ["-n", niceValue, bin, ...args], options);
+  }
+  return execFileRaw(bin, args, options);
+}
 
 function ffmpegBin(): string {
   return process.env.FFMPEG_PATH?.trim() || "ffmpeg";
@@ -24,7 +37,7 @@ let availability: { bin: string; value: Promise<boolean> } | null = null;
 export function ffmpegAvailable(): Promise<boolean> {
   const bin = ffmpegBin();
   if (availability?.bin === bin) return availability.value;
-  const value = execFileAsync(bin, ["-version"], { timeout: 15_000 })
+  const value = runExec(bin, ["-version"], { timeout: 15_000 })
     .then(() => true)
     .catch(() => false);
   availability = { bin, value };
@@ -37,7 +50,7 @@ async function runFfmpeg(
   env?: NodeJS.ProcessEnv,
 ): Promise<void> {
   try {
-    await execFileAsync(ffmpegBin(), args, {
+    await runExec(ffmpegBin(), args, {
       timeout,
       maxBuffer: 8 * 1024 * 1024,
       ...(env ? { env } : {}),
@@ -66,7 +79,7 @@ async function fileHasContent(filePath: string): Promise<boolean> {
 }
 
 async function probe(pathOrUrl: string, entries: string): Promise<string> {
-  const { stdout } = await execFileAsync(
+  const { stdout } = await runExec(
     ffprobeBin(),
     ["-v", "error", "-show_entries", entries, "-of", "default=nw=1:nk=1", pathOrUrl],
     { timeout: 30_000 },
@@ -195,7 +208,7 @@ export interface VideoInfo {
 }
 
 export async function probeVideoInfo(filePath: string): Promise<VideoInfo> {
-  const { stdout } = await execFileAsync(
+  const { stdout } = await runExec(
     ffprobeBin(),
     ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", filePath],
     { timeout: 60_000, maxBuffer: 16 * 1024 * 1024 },
@@ -251,7 +264,7 @@ export async function audioWindowScores(
   const samples = Math.round(16000 * windowSeconds);
   let stdout = "";
   try {
-    const result = await execFileAsync(
+    const result = await runExec(
       ffmpegBin(),
       [
         "-hide_banner",
@@ -419,7 +432,7 @@ export async function detectGreenIntro(
   const h = 36;
   let buffer: Buffer;
   try {
-    const result = await execFileAsync(
+    const result = await runExec(
       ffmpegBin(),
       [
         "-hide_banner",
@@ -765,6 +778,8 @@ export async function renderEditedVideo(
     "libx264",
     "-preset",
     "ultrafast",
+    "-tune",
+    "fastdecode",
     "-crf",
     "24",
     "-threads",
@@ -779,7 +794,7 @@ export async function renderEditedVideo(
     "+faststart",
     input.outputPath,
   );
-  await runFfmpeg(args, 90 * 60 * 1000, { ...process.env, FONTCONFIG_FILE: fontConfig });
+  await runFfmpeg(args, 90 * 60 * 1000, { ...process.env, FONTCONFIG_FILE: fontConfig, OMP_THREAD_LIMIT: "1" });
   if (!(await fileHasContent(input.outputPath))) {
     throw new Error("FFmpeg produced an empty video during the auto-edit.");
   }

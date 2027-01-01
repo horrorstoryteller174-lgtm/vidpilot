@@ -396,7 +396,7 @@ export function claimNextQueued(now = Date.now()): string | null {
 
 /** Fails jobs that were mid-render when the previous server process stopped. */
 export function recoverStaleJobs(now = Date.now()): number {
-  const cutoff = now - 2 * 60 * 1000;
+  const cutoff = now - 5 * 60 * 1000;
   const stale = getDb()
     .prepare(
       "SELECT id, progress, status, source, media_path FROM jobs WHERE status IN ('scripting', 'generating', 'uploading') AND updated_at < ?",

@@ -9,6 +9,8 @@ import {
 } from "./src/lib/cloudBackup";
 
 const dev = process.env.NODE_ENV !== "production";
+// Keep native allocator memory fragmentation low on the free 512 MB instance.
+process.env.MALLOC_ARENA_MAX = process.env.MALLOC_ARENA_MAX || "2";
 const hostname = process.env.HOST || "0.0.0.0";
 const port = Number(process.env.PORT || 3000);
 
