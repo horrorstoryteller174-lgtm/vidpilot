@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { buildOverlayTexts, pickHighlightTimes, wrapOverlayText } from "./editor";
 
 const execFileAsync = promisify(execFile);
 
@@ -30,14 +31,22 @@ export function ffmpegAvailable(): Promise<boolean> {
   return value;
 }
 
-async function runFfmpeg(args: string[], timeout = 8 * 60 * 1000): Promise<void> {
+async function runFfmpeg(
+  args: string[],
+  timeout = 8 * 60 * 1000,
+  env?: NodeJS.ProcessEnv,
+): Promise<void> {
   try {
     await execFileAsync(ffmpegBin(), args, {
       timeout,
       maxBuffer: 8 * 1024 * 1024,
+      ...(env ? { env } : {}),
     });
   } catch (error) {
     const err = error as { stderr?: string; message?: string };
+    if (process.env.FFMPEG_DEBUG) {
+      console.error("[ffmpeg debug]", err.stderr || err.message);
+    }
     const detail = (err.stderr || err.message || "unknown error")
       .split("\n")
       .filter((line) => line.trim())
@@ -233,7 +242,7 @@ export async function probeVideoInfo(filePath: string): Promise<VideoInfo> {
 }
 
 /** Measures audio loudness in 2-second windows so the montage can keep the lively parts. */
-async function audioWindowScores(
+export async function audioWindowScores(
   filePath: string,
   duration: number,
   windowSeconds = 2,
@@ -374,6 +383,405 @@ function selectMontageSegments(
     }
   }
   return raw.length > 0 ? raw : [{ start: 0, end: Math.min(sourceDuration, targetSeconds) }];
+}
+
+const AUDIO_DIR = () => path.join(process.cwd(), "public", "audio");
+const FONTS_DIR = () => path.join(process.cwd(), "public", "fonts");
+
+function escapeFilterPath(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'");
+}
+
+function assTime(seconds: number): string {
+  const cs = Math.max(0, Math.round(seconds * 100));
+  const h = Math.floor(cs / 360000);
+  const m = Math.floor((cs % 360000) / 6000);
+  const s = Math.floor((cs % 6000) / 100);
+  const c = cs % 100;
+  return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(c).padStart(2, "0")}`;
+}
+
+function assText(value: string): string {
+  return value.replace(/[{}\\]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Detects a green-screen intro at the start of a recording. It samples frames
+ * at 2 fps and measures how much of the frame is key-green. Returns the length
+ * of the green section in seconds (0 when there is none).
+ */
+export async function detectGreenIntro(
+  filePath: string,
+  maxSeconds = 24,
+): Promise<number> {
+  const fps = 2;
+  const w = 64;
+  const h = 36;
+  let buffer: Buffer;
+  try {
+    const result = await execFileAsync(
+      ffmpegBin(),
+      [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-t",
+        String(maxSeconds),
+        "-i",
+        filePath,
+        "-vf",
+        `fps=${fps},scale=${w}:${h}`,
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "-",
+      ],
+      { encoding: "buffer", maxBuffer: 64 * 1024 * 1024, timeout: 60_000 },
+    );
+    buffer = result.stdout as unknown as Buffer;
+  } catch {
+    return 0;
+  }
+  const frameBytes = w * h * 3;
+  const frames = Math.floor(buffer.length / frameBytes);
+  if (frames < 1) return 0;
+  const greenRatio = (frame: number): number => {
+    const base = frame * frameBytes;
+    let green = 0;
+    for (let p = 0; p < w * h; p += 1) {
+      const r = buffer[base + p * 3];
+      const g = buffer[base + p * 3 + 1];
+      const b = buffer[base + p * 3 + 2];
+      if (g > 80 && g > r * 1.35 && g > b * 1.35) green += 1;
+    }
+    return green / (w * h);
+  };
+  const initial = greenRatio(0);
+  if (initial < 0.38) return 0;
+  const keepThreshold = Math.max(0.2, initial * 0.4);
+  let lastGreen = 0;
+  let misses = 0;
+  for (let f = 0; f < frames; f += 1) {
+    const ratio = greenRatio(f);
+    if (ratio >= keepThreshold) {
+      lastGreen = f;
+      misses = 0;
+    } else {
+      misses += 1;
+      if (misses >= 2 && f > 0) break;
+    }
+  }
+  const seconds = (lastGreen + 1) / fps;
+  return seconds >= 0.75 ? Math.min(seconds, maxSeconds) : 0;
+}
+
+function buildAssFile(input: {
+  hook: string;
+  captions: string[];
+  highlights: number[];
+  format: "long" | "short";
+}): string {
+  const long = input.format === "long";
+  const width = long ? 1920 : 1080;
+  const height = long ? 1080 : 1920;
+  const hookSize = long ? 142 : 118;
+  const capSize = long ? 102 : 86;
+  const hookY = long ? 300 : 540;
+  const capY = long ? 880 : 1430;
+  const hookText = wrapOverlayText(
+    assText(input.hook).toUpperCase(),
+    long ? 16 : 14,
+  );
+  const lines = [
+    "[Script Info]",
+    "ScriptType: v4.00+",
+    `PlayResX: ${width}`,
+    `PlayResY: ${height}`,
+    "ScaledBorderAndShadow: yes",
+    "WrapStyle: 2",
+    "",
+    "[V4+ Styles]",
+    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+    `Style: Hook,Anton,${hookSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,2,0,1,7,0,5,60,60,60,1`,
+    `Style: Caption,Anton,${capSize},&H004DE1FF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,1,0,1,6,0,5,60,60,60,1`,
+    "",
+    "[Events]",
+    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+  ];
+  if (hookText) {
+    lines.push(
+      `Dialogue: 0,${assTime(0)},${assTime(3.2)},Hook,,0,0,0,,{\\an5\\pos(${width / 2},${hookY})\\fad(120,300)\\t(0,200,\\fscx112\\fscy112)\\t(200,450,\\fscx100\\fscy100)}${hookText}`,
+    );
+  }
+  const safeCaptions = input.captions.map((caption) => assText(caption).toUpperCase());
+  input.highlights.forEach((time, index) => {
+    const caption = safeCaptions[index % Math.max(1, safeCaptions.length)];
+    if (!caption) return;
+    const text = wrapOverlayText(caption, long ? 24 : 18);
+    const start = time + 0.08;
+    const end = Math.min(time + 2.1, start + 2.0);
+    lines.push(
+      `Dialogue: 0,${assTime(start)},${assTime(end)},Caption,,0,0,0,,{\\an5\\pos(${width / 2},${capY})\\fad(80,220)\\t(0,140,\\fscx115\\fscy115)\\t(140,320,\\fscx100\\fscy100)}${text}`,
+    );
+  });
+  return `${lines.join("\n")}\n`;
+}
+
+export interface EditedVideoInput {
+  inputPath: string;
+  outputPath: string;
+  workDir: string;
+  /** Start time in the source video (seconds). */
+  startSeconds: number;
+  /** End time in the source video (seconds). */
+  endSeconds: number;
+  format: "long" | "short";
+  /** Topic or title used for the hook and caption words. */
+  topic: string;
+  title: string;
+  seed: number;
+  /** Detected green-screen length in absolute source seconds. */
+  greenIntroSeconds: number;
+  sourceHasAudio: boolean;
+}
+
+export interface EditedVideoResult {
+  durationSeconds: number;
+  highlights: number[];
+  greenIntroSeconds: number;
+  hook: string;
+  captions: string[];
+  musicFile: string;
+}
+
+/**
+ * Full auto-edit: green-screen hook with the green removed, background music
+ * from the first frame, on-screen text, and effects plus sound effects placed
+ * only on detected loud moments (never stacked on top of each other).
+ */
+export async function renderEditedVideo(
+  input: EditedVideoInput,
+): Promise<EditedVideoResult> {
+  const partDur = Math.max(0.5, input.endSeconds - input.startSeconds);
+  const long = input.format === "long";
+  const W = long ? 1920 : 1080;
+  const H = long ? 1080 : 1920;
+  const { hook, captions } = buildOverlayTexts({
+    topic: input.topic,
+    title: input.title,
+    seed: input.seed,
+  });
+  const green =
+    input.startSeconds <= 0.5
+      ? Math.max(0, Math.min(input.greenIntroSeconds, partDur - 4))
+      : 0;
+  const greenSeconds = green >= 0.75 ? green : 0;
+
+  let highlights: number[] = [];
+  try {
+    const allScores = input.sourceHasAudio
+      ? await audioWindowScores(input.inputPath, input.endSeconds)
+      : [];
+    const from = Math.floor(input.startSeconds / 2);
+    const scores = allScores.slice(from, Math.ceil(input.endSeconds / 2));
+    highlights = pickHighlightTimes({
+      scores,
+      durationSeconds: partDur,
+      seed: input.seed,
+      format: input.format,
+      avoidUntil: greenSeconds + 1,
+    }).filter((time) => time >= greenSeconds + 5);
+  } catch {
+    highlights = [];
+  }
+
+  await mkdir(input.workDir, { recursive: true });
+  await mkdir(path.dirname(input.outputPath), { recursive: true });
+
+  const assPath = path.join(input.workDir, "overlay.ass");
+  await writeFile(
+    assPath,
+    buildAssFile({ hook, captions, highlights, format: input.format }),
+    "utf8",
+  );
+  const fontCache = path.join(input.workDir, "fontcache");
+  await mkdir(fontCache, { recursive: true });
+  const fontConfig = path.join(input.workDir, "fonts.conf");
+  await writeFile(
+    fontConfig,
+    `<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">\n<fontconfig>\n  <dir>${FONTS_DIR().replace(/&/g, "&amp;").replace(/</g, "&lt;")}</dir>\n  <cachedir>${fontCache.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</cachedir>\n</fontconfig>\n`,
+    "utf8",
+  );
+  const subtitles = `subtitles=filename='${escapeFilterPath(assPath)}':fontsdir='${escapeFilterPath(FONTS_DIR())}'`;
+
+  const musicFile = Math.abs(input.seed) % 2 === 0 ? "music-trap.mp3" : "music-epic.mp3";
+  const musicPath = path.join(AUDIO_DIR(), musicFile);
+
+  interface SfxCue {
+    file: string;
+    time: number;
+    volume: number;
+  }
+  const cues: SfxCue[] = [];
+  cues.push({ file: "sfx-impact.mp3", time: 0.12, volume: 0.45 });
+  if (greenSeconds > 1) {
+    cues.push({ file: "sfx-whoosh.mp3", time: Math.max(0, greenSeconds - 0.55), volume: 0.4 });
+  }
+  highlights.forEach((time, index) => {
+    if (time > 0.6) {
+      cues.push({ file: "sfx-whoosh.mp3", time: Math.max(0, time - 0.55), volume: 0.4 });
+    }
+    cues.push({
+      file: index % 2 === 0 ? "sfx-impact.mp3" : "sfx-pop.mp3",
+      time,
+      volume: index % 2 === 0 ? 0.45 : 0.4,
+    });
+  });
+
+  const norm = `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=30`;
+  // The green intro is added before the main cut, so its filter timestamps
+  // start later than the timestamps used by the subtitles.
+  const mainHighlights = highlights
+    .map((time) => Math.max(0.2, time - greenSeconds))
+    .filter((time) => time < partDur - greenSeconds - 0.4);
+  const shakeX = mainHighlights
+    .map(
+      (time, index) =>
+        `if(between(t,${time.toFixed(2)},${(time + 0.32).toFixed(2)}),${index % 2 === 0 ? 7 : -7}*sin(48*(t-${time.toFixed(2)})),0)`,
+    )
+    .join("+");
+  const shakeY = mainHighlights
+    .map(
+      (time, index) =>
+        `if(between(t,${time.toFixed(2)},${(time + 0.32).toFixed(2)}),${index % 2 === 0 ? -5 : 5}*sin(57*(t-${time.toFixed(2)})),0)`,
+    )
+    .join("+");
+  const focused = (withSubtitles: boolean) => {
+    const parts = [
+      "eq=contrast=1.08:saturation=1.16:brightness=0.02",
+      `crop=iw-48:ih-48:x='(iw-ow)/2+(${shakeX || "0"})':y='(ih-oh)/2+(${shakeY || "0"})'`,
+      `scale=${W}:${H}`,
+      "setsar=1",
+    ];
+    for (const time of mainHighlights) {
+      parts.push(
+        `drawbox=x=0:y=0:w=iw:h=ih:color=white@0.42:t=fill:enable='between(t,${time.toFixed(2)},${(time + 0.08).toFixed(2)})'`,
+      );
+    }
+    if (withSubtitles) parts.push(subtitles);
+    return parts.join(",");
+  };
+
+  const filters: string[] = [];
+  if (greenSeconds > 0) {
+    const g = greenSeconds.toFixed(3);
+    filters.push(`[0:v]split=3[gsrc][gmain][gbg]`);
+    filters.push(
+      `[gsrc]trim=start=0:end=${g},setpts=PTS-STARTPTS,chromakey=0x00FF00:0.32:0.12,format=yuva420p,scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1,fps=30[gv]`,
+    );
+    filters.push(
+      `[gbg]trim=start=${g}:end=${(greenSeconds * 2).toFixed(3)},setpts=PTS-STARTPTS,${norm},tpad=stop_mode=clone:stop_duration=${g},boxblur=24:2,eq=brightness=-0.32:saturation=1.3[bv]`,
+    );
+    filters.push(
+      `[bv][gv]overlay=(W-w)/2:(H-h)/2:shortest=1,setsar=1,fps=30,format=yuv420p[introv]`,
+    );
+    filters.push(
+      `[gmain]trim=start=${g}:end=${partDur.toFixed(3)},setpts=PTS-STARTPTS,${norm},${focused(false)}[mv]`,
+    );
+    filters.push(`[introv][mv]concat=n=2:v=1:a=0,setsar=1,format=yuv420p[vsub]`);
+    filters.push(`[vsub]${subtitles}[vout]`);
+  } else {
+    filters.push(
+      `[0:v]trim=start=0:end=${partDur.toFixed(3)},setpts=PTS-STARTPTS,${norm},${focused(true)}[vout]`,
+    );
+  }
+
+  if (input.sourceHasAudio) {
+    filters.push(
+      `[0:a]atrim=start=0:end=${partDur.toFixed(3)},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo[aorig]`,
+    );
+  } else {
+    filters.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${partDur.toFixed(3)}[aorig]`);
+  }
+
+  const args = [
+    "-y",
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    "-ss",
+    input.startSeconds.toFixed(3),
+    "-t",
+    partDur.toFixed(3),
+    "-i",
+    input.inputPath,
+  ];
+  let inputIndex = 1;
+  const mixInputs = ["[aorig]"];
+  if (await fileHasContent(musicPath)) {
+    args.push("-stream_loop", "-1", "-i", musicPath);
+    const fadeOut = Math.max(0, partDur - 1.5).toFixed(2);
+    filters.push(
+      `[${inputIndex}:a]atrim=start=0:end=${partDur.toFixed(3)},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume=0.17,afade=t=in:st=0:d=0.8,afade=t=out:st=${fadeOut}:d=1.5[amus]`,
+    );
+    mixInputs.push("[amus]");
+    inputIndex += 1;
+  }
+  let cueIndex = 0;
+  for (const cue of cues) {
+    const sfxPath = path.join(AUDIO_DIR(), cue.file);
+    if (!(await fileHasContent(sfxPath))) continue;
+    args.push("-i", sfxPath);
+    const delay = Math.max(0, Math.round(cue.time * 1000));
+    filters.push(
+      `[${inputIndex}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${cue.volume},adelay=${delay}:all=1[s${cueIndex}]`,
+    );
+    mixInputs.push(`[s${cueIndex}]`);
+    cueIndex += 1;
+    inputIndex += 1;
+  }
+  filters.push(
+    `${mixInputs.join("")}amix=inputs=${mixInputs.length}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]`,
+  );
+
+  args.push(
+    "-filter_complex",
+    filters.join(";"),
+    "-map",
+    "[vout]",
+    "-map",
+    "[aout]",
+    "-t",
+    partDur.toFixed(3),
+    "-c:v",
+    "libx264",
+    "-preset",
+    "veryfast",
+    "-crf",
+    "22",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "aac",
+    "-b:a",
+    "160k",
+    "-movflags",
+    "+faststart",
+    input.outputPath,
+  );
+  await runFfmpeg(args, 25 * 60 * 1000, { ...process.env, FONTCONFIG_FILE: fontConfig });
+  if (!(await fileHasContent(input.outputPath))) {
+    throw new Error("FFmpeg produced an empty video during the auto-edit.");
+  }
+  return {
+    durationSeconds: partDur,
+    highlights,
+    greenIntroSeconds: greenSeconds,
+    hook,
+    captions,
+    musicFile,
+  };
 }
 
 /**

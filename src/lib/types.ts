@@ -5,6 +5,7 @@ export type JobStatus =
   | "scripting"
   | "generating"
   | "uploading"
+  | "ready"
   | "published"
   | "failed";
 
@@ -121,6 +122,11 @@ export interface Job {
   providerRequestIds: string[];
   source: JobSource;
   sourcePath: string | null;
+  sourceHash: string | null;
+  partIndex: number;
+  partCount: number;
+  partStart: number;
+  partEnd: number;
   mediaPath: string | null;
   thumbnailPath: string | null;
   youtubeVideoId: string | null;

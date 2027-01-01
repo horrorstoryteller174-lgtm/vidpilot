@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Upload,
   Wand2,
   X,
 } from "lucide-react";
@@ -25,7 +26,7 @@ import SmartLink from "@/components/SmartLink";
 import StatusChip from "@/components/StatusChip";
 import SubmitButton from "@/components/SubmitButton";
 import VideoThumb from "@/components/VideoThumb";
-import { deleteJobAction, retryJobAction } from "@/app/actions";
+import { deleteJobAction, publishJobAction, retryJobAction } from "@/app/actions";
 import {
   getAutomation,
   getChannel,
@@ -69,10 +70,10 @@ const AI_STEPS = [
 ];
 
 const UPLOAD_STEPS = [
-  { label: "Montage", desc: "Quiet parts cut, audio normalized" },
+  { label: "Auto-edit", desc: "Hook, music, text, effects" },
   { label: "SEO & preview", desc: "Title, tags, chapters, thumbnail" },
-  { label: "Upload", desc: "YouTube upload + thumbnail" },
-  { label: "Live", desc: "Available on the channel" },
+  { label: "Ready", desc: "Saved until you press upload" },
+  { label: "Uploaded", desc: "YouTube upload + thumbnail" },
 ];
 
 function triggerLabel(trigger: string): string {
@@ -139,10 +140,12 @@ export default async function JobPage({
           : job.progress >= 15
             ? 1
             : 0
-        : job.status === "uploading"
-          ? 2
+        : job.status === "ready" || job.status === "uploading"
+          ? 3
           : job.status === "generating" || job.status === "scripting"
-            ? 1
+            ? job.source === "upload"
+              ? 0
+              : 1
             : 0;
 
   const stepState = (index: number): "done" | "active" | "error" | "pending" => {
@@ -189,6 +192,14 @@ export default async function JobPage({
           ? "Not flagged — real recorded footage"
           : "Altered or synthetic content flagged on upload",
     },
+    ...(job.source === "upload" && job.partCount > 1
+      ? [
+          {
+            label: "Split",
+            value: `Part ${job.partIndex + 1} of ${job.partCount} · source ${formatSeconds(Math.round(job.partStart))}–${formatSeconds(Math.round(job.partEnd))}`,
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -227,16 +238,27 @@ export default async function JobPage({
               ? `${job.privacyStatus === "public" ? "Published" : `Uploaded as ${job.privacyStatus}`} ${relativeTime(job.publishedAt ?? job.updatedAt)} · ${formatRunDateTime(job.publishedAt ?? job.updatedAt, tz)}`
               : job.status === "failed"
                 ? `Stopped after ${job.attempts} attempt${job.attempts === 1 ? "" : "s"} · ${relativeTime(job.updatedAt)}`
-                : `${job.stageLabel} · created ${relativeTime(job.createdAt)}`}
+                : job.status === "ready"
+                  ? `Ready since ${relativeTime(job.updatedAt)} · not uploaded to YouTube yet`
+                  : `${job.stageLabel} · created ${relativeTime(job.createdAt)}`}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {job.status === "ready" ? (
+            <form action={publishJobAction}>
+              <input type="hidden" name="jobId" value={job.id} />
+              <SubmitButton className="btn btn-primary" pendingLabel="Starting…">
+                <Upload size={15} />
+                Upload to YouTube
+              </SubmitButton>
+            </form>
+          ) : null}
           {job.status === "failed" ? (
             <form action={retryJobAction}>
               <input type="hidden" name="jobId" value={job.id} />
               <SubmitButton className="btn btn-primary" pendingLabel="Requeueing…">
                 <RotateCcw size={15} />
-                {job.source === "upload" ? "Retry montage" : "Retry render"}
+                {job.source === "upload" ? "Retry edit" : "Retry render"}
               </SubmitButton>
             </form>
           ) : null}
@@ -331,7 +353,7 @@ export default async function JobPage({
                   </h2>
                   <p className="mx-auto mt-3 max-w-sm text-xs leading-relaxed text-white/50">
                     {job.source === "upload"
-                      ? "VidPilot removes quiet parts, keeps up to 6 minutes, normalizes audio, writes SEO and uploads the video."
+                      ? "VidPilot removes the green background for the hook, adds music, on-screen text, effects and sound effects, then keeps the finished video in Ready."
                       : job.provider === "magi-2"
                         ? "Magi 2 renders each scene separately. This can take a few minutes per scene."
                         : "The autopilot worker is building this video. Feel free to leave and come back."}
@@ -372,7 +394,7 @@ export default async function JobPage({
                 <div className="flex items-center gap-2 text-xs text-ink-soft">
                   <span
                     className={`h-2 w-2 rounded-full ${
-                      job.status === "published"
+                      job.status === "published" || job.status === "ready"
                         ? "bg-[#53a265]"
                         : job.status === "failed"
                           ? "bg-danger"
@@ -429,16 +451,20 @@ export default async function JobPage({
                 })}
               </ol>
 
-              {job.status === "failed" && job.error ? (
+              {job.error && (job.status === "failed" || job.status === "ready") ? (
                 <div className="mt-5 flex items-start gap-2.5 rounded-2xl border border-[#f2c5bb] bg-danger-soft px-4 py-3.5 text-[13px] leading-relaxed text-[#8d3827]">
                   <AlertTriangle size={17} className="mt-0.5 shrink-0" />
                   <div>
-                    <p className="font-semibold">This render needs attention</p>
+                    <p className="font-semibold">
+                      {job.status === "ready" ? "Upload needs attention" : "This render needs attention"}
+                    </p>
                     <p className="mt-0.5 break-words">{job.error}</p>
                     <p className="mt-1.5 text-xs opacity-80">
-                      {job.source === "upload"
-                        ? "Fix the cause, then use Retry montage. The recording and SEO package are kept."
-                        : "Fix the cause, then use Retry render. The storyboard and SEO package are kept."}
+                      {job.status === "ready"
+                        ? "The edited video is kept. Press Upload to YouTube to try again, or check the channel connection in Channels."
+                        : job.source === "upload"
+                          ? "Fix the cause, then use Retry edit. The recording and SEO package are kept."
+                          : "Fix the cause, then use Retry render. The storyboard and SEO package are kept."}
                     </p>
                   </div>
                 </div>

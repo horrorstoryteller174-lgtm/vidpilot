@@ -170,7 +170,7 @@ export default function VideoUploadForm({ channelId }: { channelId: string }) {
           </div>
           <p className="mt-2 text-[11px] leading-relaxed text-muted">
             Keep this page open until the upload finishes. After that VidPilot edits the
-            video on the server.
+            video on the server and keeps it in Ready.
           </p>
         </div>
       ) : null}
@@ -200,7 +200,8 @@ export default function VideoUploadForm({ channelId }: { channelId: string }) {
               : "Upload & auto-edit"}
         </button>
         <p className="text-[11px] leading-relaxed text-muted">
-          VidPilot cuts quiet parts, trims to 6 minutes max, writes SEO and uploads it.
+          VidPilot edits the video (music, text, effects, green-screen hook) and keeps
+          the finished 4:00–6:00 videos in Ready. Nothing uploads until you press upload.
         </p>
       </div>
     </div>

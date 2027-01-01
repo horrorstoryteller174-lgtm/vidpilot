@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
@@ -38,9 +39,11 @@ export async function POST(request: Request): Promise<Response> {
   const tempPath = path.join(incomingDir, `${randomToken(12)}${ext}`);
 
   let bytes = 0;
+  const hasher = createHash("sha256");
   const counter = new Transform({
     transform(chunk: Buffer, _encoding, callback) {
       bytes += chunk.length;
+      hasher.update(chunk);
       callback(null, chunk);
     },
   });
@@ -61,12 +64,13 @@ export async function POST(request: Request): Promise<Response> {
     return jsonError("The uploaded file is empty.", 400);
   }
 
+  const sourceHash = hasher.digest("hex");
   try {
-    const jobId = await createUploadJob({ channelId, tempPath, filename, topic });
+    const { jobIds } = await createUploadJob({ channelId, tempPath, filename, topic, sourceHash });
     void tick().catch((error) => {
       console.warn("[upload] Could not start the worker immediately:", error);
     });
-    return Response.json({ ok: true, jobId });
+    return Response.json({ ok: true, jobId: jobIds[0], jobIds, count: jobIds.length });
   } catch (error) {
     await rm(tempPath, { force: true }).catch(() => undefined);
     const message =

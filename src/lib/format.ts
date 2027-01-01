@@ -71,6 +71,7 @@ export const JOB_STATUS_META: Record<
   scripting: { label: "Scripting", className: "chip chip-violet", dot: "#7e6bd8" },
   generating: { label: "Rendering", className: "chip chip-amber", dot: "#d9962f" },
   uploading: { label: "Uploading", className: "chip chip-blue", dot: "#4f7fca" },
+  ready: { label: "Ready", className: "chip chip-green", dot: "#2f7d6b" },
   published: { label: "Published", className: "chip chip-green", dot: "#3f8a54" },
   failed: { label: "Failed", className: "chip chip-red", dot: "#bf4936" },
 };

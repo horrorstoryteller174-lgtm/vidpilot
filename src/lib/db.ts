@@ -89,6 +89,11 @@ function migrate(db: DatabaseSync): void {
       provider_request_ids TEXT NOT NULL DEFAULT '[]',
       source TEXT NOT NULL DEFAULT 'ai',
       source_path TEXT,
+      source_hash TEXT,
+      part_index INTEGER NOT NULL DEFAULT 0,
+      part_count INTEGER NOT NULL DEFAULT 1,
+      part_start REAL NOT NULL DEFAULT 0,
+      part_end REAL NOT NULL DEFAULT 0,
       media_path TEXT,
       thumbnail_path TEXT,
       youtube_video_id TEXT,
@@ -158,6 +163,22 @@ function migrate(db: DatabaseSync): void {
   if (!jobColumns.some((column) => column.name === "source_path")) {
     db.exec("ALTER TABLE jobs ADD COLUMN source_path TEXT;");
   }
+  if (!jobColumns.some((column) => column.name === "source_hash")) {
+    db.exec("ALTER TABLE jobs ADD COLUMN source_hash TEXT;");
+  }
+  if (!jobColumns.some((column) => column.name === "part_index")) {
+    db.exec("ALTER TABLE jobs ADD COLUMN part_index INTEGER NOT NULL DEFAULT 0;");
+  }
+  if (!jobColumns.some((column) => column.name === "part_count")) {
+    db.exec("ALTER TABLE jobs ADD COLUMN part_count INTEGER NOT NULL DEFAULT 1;");
+  }
+  if (!jobColumns.some((column) => column.name === "part_start")) {
+    db.exec("ALTER TABLE jobs ADD COLUMN part_start REAL NOT NULL DEFAULT 0;");
+  }
+  if (!jobColumns.some((column) => column.name === "part_end")) {
+    db.exec("ALTER TABLE jobs ADD COLUMN part_end REAL NOT NULL DEFAULT 0;");
+  }
+  db.exec("CREATE INDEX IF NOT EXISTS idx_jobs_source_hash ON jobs(channel_id, source_hash);");
 
   const automationColumns = db
     .prepare("PRAGMA table_info(automations)")

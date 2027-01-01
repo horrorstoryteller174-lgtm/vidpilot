@@ -20,12 +20,14 @@ import { isPixazoConfigured } from "./credentials";
 import { downloadToFile, submitVideo, waitForVideo } from "./pixazo";
 import {
   concatVideos,
+  detectGreenIntro,
   extractThumbnail,
   ffmpegAvailable,
-  montageVideo,
   probeDuration,
   probeVideoInfo,
+  renderEditedVideo,
 } from "./ffmpeg";
+import { planSplitParts } from "./editor";
 import { formatSeconds } from "./format";
 import { setVideoThumbnail, uploadVideo } from "./youtube";
 import { syncChannelAnalytics } from "./analytics";
@@ -187,16 +189,36 @@ export interface UploadJobInput {
   tempPath: string;
   filename: string;
   topic?: string;
+  sourceHash?: string;
 }
 
-/** Moves an uploaded screen recording into the media folder and queues an auto-montage job. */
-export async function createUploadJob(input: UploadJobInput): Promise<string> {
+/**
+ * Moves an uploaded recording into the media folder and creates one job per
+ * finished video. A long source is split into as many 4:00-6:00 videos as
+ * possible, with random whole-second lengths. Duplicate files are rejected.
+ */
+export async function createUploadJob(
+  input: UploadJobInput,
+): Promise<{ jobIds: string[] }> {
   const channel = getChannelRecord(input.channelId);
   if (!channel) throw new Error("Channel not found.");
   if (!channel.refresh_token_enc) {
     throw new Error(
       "Connect your YouTube channel in Channels before uploading videos.",
     );
+  }
+  const hash = (input.sourceHash ?? "").trim().toLowerCase().slice(0, 64);
+  if (hash) {
+    const duplicate = getDb()
+      .prepare(
+        "SELECT id FROM jobs WHERE channel_id = ? AND source_hash = ? ORDER BY created_at DESC LIMIT 1",
+      )
+      .get(input.channelId, hash) as { id: string } | undefined;
+    if (duplicate) {
+      throw new Error(
+        `This video was already uploaded (job ${duplicate.id}). Duplicate uploads are skipped.`,
+      );
+    }
   }
   const info = await probeVideoInfo(input.tempPath);
   if (info.duration < 1 || info.width < 16 || info.height < 16) {
@@ -206,68 +228,85 @@ export async function createUploadJob(input: UploadJobInput): Promise<string> {
   const automation = getAutomation(input.channelId);
   const format: VideoFormat = automation.videoFormat === "short" ? "short" : "long";
   const now = Date.now();
-  const jobId = newJobId();
-  const mediaDir = path.join(getMediaDir(), jobId);
-  await mkdir(mediaDir, { recursive: true });
+  const mediaRoot = getMediaDir();
   const rawExt = path.extname(input.filename).toLowerCase();
   const ext = UPLOAD_EXTENSIONS.has(rawExt) ? rawExt : ".mp4";
-  const relativeSourcePath = `${jobId}/source${ext}`;
-  await rename(input.tempPath, path.join(mediaDir, `source${ext}`));
+  const relativeSourcePath = `sources/${hash || newJobId()}${ext}`;
+  await mkdir(path.join(mediaRoot, "sources"), { recursive: true });
+  await rename(input.tempPath, path.join(mediaRoot, relativeSourcePath));
 
+  const parts = planSplitParts(info.duration, format, now);
   const recentJobs = listJobs(input.channelId, 8);
   const topic = input.topic?.trim() || input.filename;
-  const plan = buildUploadPlan({
-    channelTitle: channel.title,
-    niche: automation.niche,
-    audience: automation.audience,
-    tone: automation.tone,
-    focusKeyword: automation.focusKeyword,
-    videoFormat: format,
-    topic,
-    durationSeconds: info.duration,
-    seed: now + recentJobs.length * 7919,
-  });
-
-  getDb()
-    .prepare(
-      `INSERT INTO jobs (
-        id, channel_id, title, topic, description, tags, scenes, metadata, status, progress,
-        stage_label, scheduled_for, privacy_status, format, provider, provider_request_ids,
-        source, source_path, duration_seconds, attempts, trigger_source, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, '[]', ?, 'queued', 5, 'Queued for auto-montage', ?, ?, ?, 'FFmpeg auto-montage', '[]', 'upload', ?, ?, 0, 'upload', ?, ?)`,
-    )
-    .run(
+  const insert = getDb().prepare(
+    `INSERT INTO jobs (
+      id, channel_id, title, topic, description, tags, scenes, metadata, status, progress,
+      stage_label, scheduled_for, privacy_status, format, provider, provider_request_ids,
+      source, source_path, source_hash, part_index, part_count, part_start, part_end,
+      duration_seconds, attempts, trigger_source, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, '[]', ?, 'queued', 5, 'Queued for auto-edit', ?, ?, ?, 'FFmpeg auto-edit', '[]', 'upload', ?, ?, ?, ?, ?, ?, ?, 0, 'upload', ?, ?)`,
+  );
+  const jobIds: string[] = [];
+  for (const part of parts) {
+    const partDuration = part.end - part.start;
+    const plan = buildUploadPlan({
+      channelTitle: channel.title,
+      niche: automation.niche,
+      audience: automation.audience,
+      tone: automation.tone,
+      focusKeyword: automation.focusKeyword,
+      videoFormat: format,
+      topic,
+      durationSeconds: partDuration,
+      seed: now + (recentJobs.length + part.index) * 7919,
+    });
+    const title =
+      parts.length > 1
+        ? `${plan.title} — Part ${part.index + 1}`.slice(0, 100)
+        : plan.title;
+    const description =
+      parts.length > 1
+        ? `Part ${part.index + 1} of ${parts.length}.\n\n${plan.description}`
+        : plan.description;
+    const jobId = newJobId();
+    insert.run(
       jobId,
       input.channelId,
-      plan.title,
+      title,
       topic.slice(0, 180),
-      plan.description,
+      description,
       JSON.stringify(plan.tags),
       JSON.stringify(metadataFromPlan(plan)),
       now,
       automation.privacyStatus,
       format,
       relativeSourcePath,
-      Math.round(info.duration),
+      hash || null,
+      part.index,
+      parts.length,
+      part.start,
+      part.end,
+      Math.round(partDuration),
       now,
       now,
     );
-
-  addJobEvent(
-    jobId,
-    "idea",
-    `Recording received · ${input.filename.slice(0, 120)} · ${formatSeconds(Math.round(info.duration))} source`,
-    "info",
-    now,
-  );
-  addJobEvent(
-    jobId,
-    "seo",
-    `SEO package drafted · ${plan.seo.score}/100 · ${plan.tags.length} tags · ${plan.chapters.length} chapters`,
-    "info",
-    now + 1,
-  );
-  return jobId;
+    addJobEvent(
+      jobId,
+      "idea",
+      `Recording received · ${input.filename.slice(0, 120)} · ${formatSeconds(Math.round(info.duration))} source · part ${part.index + 1}/${parts.length} (${formatSeconds(Math.round(partDuration))})`,
+      "info",
+      now,
+    );
+    addJobEvent(
+      jobId,
+      "seo",
+      `SEO package drafted · ${plan.seo.score}/100 · ${plan.tags.length} tags · ${plan.chapters.length} chapters`,
+      "info",
+      now + 1,
+    );
+    jobIds.push(jobId);
+  }
+  return { jobIds };
 }
 
 function hasActiveJob(channelId: string): boolean {
@@ -360,10 +399,31 @@ export function recoverStaleJobs(now = Date.now()): number {
   const cutoff = now - 2 * 60 * 1000;
   const stale = getDb()
     .prepare(
-      "SELECT id, progress FROM jobs WHERE status IN ('scripting', 'generating', 'uploading') AND updated_at < ?",
+      "SELECT id, progress, status, source, media_path FROM jobs WHERE status IN ('scripting', 'generating', 'uploading') AND updated_at < ?",
     )
-    .all(cutoff) as unknown as { id: string; progress: number }[];
+    .all(cutoff) as unknown as {
+    id: string;
+    progress: number;
+    status: string;
+    source: string;
+    media_path: string | null;
+  }[];
   for (const job of stale) {
+    if (job.status === "uploading" && job.source === "upload" && job.media_path) {
+      updateJob(job.id, {
+        status: "ready",
+        progress: 100,
+        stageLabel: "Ready — upload interrupted, press upload again",
+        error: "The server restarted during the upload. The edited video is still ready.",
+      });
+      addJobEvent(
+        job.id,
+        "error",
+        "Server restarted during the YouTube upload. The video is back in Ready.",
+        "warning",
+      );
+      continue;
+    }
     updateJob(job.id, {
       status: "failed",
       stageLabel: "Needs attention",
@@ -621,7 +681,7 @@ async function publishRenderedVideo(
   });
 }
 
-/** Auto-montage path for a screen recording: edit, write SEO, make preview, upload. */
+/** Auto-edit path for a screen recording: edit, write SEO, keep it ready. */
 async function runUploadJob(job: Job, channel: RawChannelRow): Promise<void> {
   const automation = getAutomation(job.channelId);
   if (!channel.refresh_token_enc) {
@@ -629,7 +689,7 @@ async function runUploadJob(job: Job, channel: RawChannelRow): Promise<void> {
   }
   if (!(await ffmpegAvailable())) {
     throw new Error(
-      "FFmpeg is required for auto-montage, but it was not found. Install FFmpeg or set FFMPEG_PATH.",
+      "FFmpeg is required for auto-edit, but it was not found. Install FFmpeg or set FFMPEG_PATH.",
     );
   }
   if (!job.sourcePath) {
@@ -653,42 +713,58 @@ async function runUploadJob(job: Job, channel: RawChannelRow): Promise<void> {
 
   updateJob(job.id, {
     status: "generating",
-    progress: 12,
-    stageLabel: "Analyzing recording",
+    progress: 10,
+    stageLabel: "Editing: hook, music and effects",
     error: null,
     attempts: job.attempts + 1,
   });
+
+  const info = await probeVideoInfo(sourcePath);
+  const greenIntroSeconds = job.partStart <= 0.5 ? await detectGreenIntro(sourcePath) : 0;
+  const startSeconds = Math.max(0, job.partStart);
+  const endSeconds =
+    job.partEnd > startSeconds + 0.5 ? Math.min(job.partEnd, info.duration) : info.duration;
   addJobEvent(
     job.id,
-    "montage",
-    "Analyzing audio to find the lively parts and quiet gaps",
+    "edit",
+    `Editing ${formatSeconds(Math.max(1, Math.round(endSeconds - startSeconds)))} · hook, background music, on-screen text, effects${
+      greenIntroSeconds > 0 && job.partStart <= 0.5 ? ", green-screen removal" : ""
+    }`,
     "info",
   );
 
-  const info = await probeVideoInfo(sourcePath);
-  updateJob(job.id, { progress: 22, stageLabel: "Cutting the montage" });
-  const result = await montageVideo({
+  updateJob(job.id, { progress: 30, stageLabel: "Rendering the edit" });
+  const result = await renderEditedVideo({
     inputPath: sourcePath,
     outputPath: finalPath,
+    workDir: mediaDir,
+    startSeconds,
+    endSeconds,
     format: job.format,
-    sourceInfo: info,
+    topic: job.topic || job.title,
+    title: job.title,
+    seed: job.createdAt + job.partIndex * 7919,
+    greenIntroSeconds,
+    sourceHasAudio: info.hasAudio,
   });
-  const editedSeconds = Math.max(1, Math.round(result.durationSeconds));
   updateJob(job.id, {
-    progress: 62,
+    progress: 72,
     stageLabel: "Writing SEO package",
-    durationSeconds: editedSeconds,
     mediaPath: `${job.id}/video.mp4`,
   });
   addJobEvent(
     job.id,
-    "montage",
-    `Auto-montage ready · ${formatSeconds(editedSeconds)} kept from ${formatSeconds(Math.round(info.duration))} source${
-      result.segments.length > 1 ? ` · ${result.segments.length} highlight cuts` : ""
-    }${result.removedSeconds > 1 ? ` · ${formatSeconds(Math.round(result.removedSeconds))} removed` : ""}`,
+    "edit",
+    `Auto-edit ready · ${formatSeconds(Math.round(result.durationSeconds))} · music, ${
+      result.highlights.length
+    } effect moment${result.highlights.length === 1 ? "" : "s"}${
+      result.greenIntroSeconds > 0 ? " · green-screen hook" : ""
+    }`,
     "success",
   );
 
+  const probed = await probeDuration(finalPath);
+  const durationSeconds = Math.round(probed > 0 ? probed : result.durationSeconds);
   const plan = buildUploadPlan({
     channelTitle: channel.title,
     niche: automation.niche,
@@ -697,14 +773,23 @@ async function runUploadJob(job: Job, channel: RawChannelRow): Promise<void> {
     focusKeyword: automation.focusKeyword,
     videoFormat: job.format,
     topic: job.topic,
-    durationSeconds: result.durationSeconds,
+    durationSeconds,
     seed: job.createdAt,
   });
+  const title =
+    job.partCount > 1
+      ? `${plan.title} — Part ${job.partIndex + 1}`.slice(0, 100)
+      : plan.title;
+  const description =
+    job.partCount > 1
+      ? `Part ${job.partIndex + 1} of ${job.partCount}.\n\n${plan.description}`
+      : plan.description;
   updateJob(job.id, {
-    title: plan.title,
-    description: plan.description,
+    title,
+    description,
     tags: plan.tags,
     metadata: metadataFromPlan(plan),
+    durationSeconds,
   });
   addJobEvent(
     job.id,
@@ -720,24 +805,108 @@ async function runUploadJob(job: Job, channel: RawChannelRow): Promise<void> {
   } catch (error) {
     addJobEvent(
       job.id,
-      "montage",
+      "edit",
       `Thumbnail generation skipped: ${errorText(error)}`,
       "warning",
     );
   }
-  updateJob(job.id, { progress: 72, stageLabel: "Preview ready" });
-  const probed = await probeDuration(finalPath);
-  const durationSeconds = Math.round(probed > 0 ? probed : result.durationSeconds);
-  updateJob(job.id, { durationSeconds });
 
-  await publishRenderedVideo(job, automation, {
-    finalPath,
-    mediaDir,
+  updateJob(job.id, {
+    status: "ready",
+    progress: 100,
+    stageLabel: "Ready — press upload when you want",
     thumbnailPath,
+    mediaPath: `${job.id}/video.mp4`,
     durationSeconds,
-    containsSyntheticMedia: false,
-    thumbnailLabel: "Custom thumbnail set from the edited video",
+    error: null,
   });
+  addJobEvent(
+    job.id,
+    "publish",
+    "Saved in Ready. Nothing is uploaded to YouTube until you press the upload button.",
+    "info",
+  );
+}
+
+/** Moves a Ready video into the uploading state exactly once. */
+export function claimReadyForUpload(jobId: string): Job | null {
+  const job = getJob(jobId);
+  if (!job || job.status !== "ready") return null;
+  const result = getDb()
+    .prepare(
+      "UPDATE jobs SET status = 'uploading', progress = 82, stage_label = 'Uploading to YouTube', error = NULL, updated_at = ? WHERE id = ? AND status = 'ready'",
+    )
+    .run(Date.now(), jobId);
+  if (Number(result.changes) !== 1) return null;
+  addJobEvent(
+    jobId,
+    "upload",
+    `Uploading to YouTube as ${job.privacyStatus} · title, description and tags attached`,
+    "info",
+  );
+  return getJob(jobId) ?? null;
+}
+
+/** Uploads a claimed Ready video to YouTube. Never runs on its own. */
+export async function uploadClaimedJob(jobId: string): Promise<void> {
+  const job = getJob(jobId);
+  if (!job) return;
+  const mediaDir = path.join(getMediaDir(), job.id);
+  const finalPath = path.join(mediaDir, "video.mp4");
+  try {
+    if (!job.mediaPath) throw new Error("The edited video file was not found.");
+    const automation = getAutomation(job.channelId);
+    const uploaded = await uploadVideo({
+      channelId: job.channelId,
+      filePath: finalPath,
+      title: job.title,
+      description: job.description,
+      tags: job.tags,
+      categoryId: automation.categoryId,
+      privacyStatus: job.privacyStatus as PrivacyStatus,
+      madeForKids: automation.madeForKids,
+      notifySubscribers: automation.notifySubscribers,
+      containsSyntheticMedia: false,
+    });
+    if (job.thumbnailPath) {
+      try {
+        await setVideoThumbnail(job.channelId, uploaded.videoId, path.join(mediaDir, "thumbnail.jpg"));
+        addJobEvent(job.id, "upload", "Custom thumbnail set from the edited video", "info");
+      } catch (error) {
+        addJobEvent(
+          job.id,
+          "upload",
+          `Video uploaded, but the custom thumbnail was skipped: ${errorText(error)}`,
+          "warning",
+        );
+      }
+    }
+    updateJob(job.id, {
+      status: "published",
+      progress: 100,
+      stageLabel:
+        job.privacyStatus === "public"
+          ? "Published to YouTube"
+          : `Uploaded as ${job.privacyStatus}`,
+      youtubeVideoId: uploaded.videoId,
+      youtubeUrl: uploaded.url,
+      publishedAt: Date.now(),
+      error: null,
+    });
+    addJobEvent(job.id, "publish", `Published to YouTube · ${uploaded.url}`, "success");
+    void syncChannelAnalytics(job.channelId).catch((error) => {
+      console.warn("[pipeline] Post-publish analytics sync failed:", error);
+    });
+  } catch (error) {
+    const message = errorText(error);
+    updateJob(job.id, {
+      status: "ready",
+      progress: 100,
+      stageLabel: "Ready — upload failed, press upload to try again",
+      error: message,
+    });
+    addJobEvent(job.id, "error", `Upload failed: ${message}`, "error");
+  }
 }
 
 /** Runs one job end to end. Caller must have claimed it from the queue first. */

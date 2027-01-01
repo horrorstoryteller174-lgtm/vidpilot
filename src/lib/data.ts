@@ -85,6 +85,11 @@ export interface RawJobRow {
   provider_request_ids: string;
   source: string;
   source_path: string | null;
+  source_hash: string | null;
+  part_index: number;
+  part_count: number;
+  part_start: number;
+  part_end: number;
   media_path: string | null;
   thumbnail_path: string | null;
   youtube_video_id: string | null;
@@ -224,6 +229,11 @@ function mapJob(row: RawJobRow): Job {
     providerRequestIds: parseJson<string[]>(row.provider_request_ids, []),
     source: row.source === "upload" ? "upload" : "ai",
     sourcePath: row.source_path,
+    sourceHash: row.source_hash,
+    partIndex: row.part_index ?? 0,
+    partCount: row.part_count ?? 1,
+    partStart: row.part_start ?? 0,
+    partEnd: row.part_end ?? 0,
     mediaPath: row.media_path,
     thumbnailPath: row.thumbnail_path,
     youtubeVideoId: row.youtube_video_id,

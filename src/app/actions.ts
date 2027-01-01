@@ -26,7 +26,13 @@ import {
   saveGoogleCredentials,
   savePixazoKey,
 } from "@/lib/credentials";
-import { enqueueJob, requeueJob, updateJob } from "@/lib/pipeline";
+import {
+  claimReadyForUpload,
+  enqueueJob,
+  requeueJob,
+  updateJob,
+  uploadClaimedJob,
+} from "@/lib/pipeline";
 import { tick } from "@/lib/worker";
 import { syncChannelAnalytics } from "@/lib/analytics";
 import {
@@ -514,6 +520,25 @@ export async function retryJobAction(formData: FormData): Promise<void> {
   redirect(`/pipeline/${jobId}?notice=retry`);
 }
 
+export async function publishJobAction(formData: FormData): Promise<void> {
+  const jobId = text(formData, "jobId");
+  const job = getJob(jobId);
+  if (!job) redirect("/pipeline?error=Job not found.");
+  if (job.status === "published" && job.youtubeUrl) redirect(`/pipeline/${jobId}`);
+  if (job.status !== "ready") {
+    redirect(`/pipeline/${jobId}?error=${encodeURIComponent("This video is not ready to upload yet.")}`);
+  }
+  const claimed = claimReadyForUpload(jobId);
+  if (!claimed) {
+    redirect(`/pipeline/${jobId}?error=${encodeURIComponent("This video is already uploading or published.")}`);
+  }
+  void uploadClaimedJob(jobId).catch((error) => {
+    console.error("[publish] Upload failed:", error);
+  });
+  revalidateWorkspace();
+  redirect(`/pipeline/${jobId}?notice=publishing`);
+}
+
 export async function deleteJobAction(formData: FormData): Promise<void> {
   const jobId = text(formData, "jobId");
   const job = getJob(jobId);
@@ -526,6 +551,22 @@ export async function deleteJobAction(formData: FormData): Promise<void> {
     await rm(path.join(getMediaDir(), job.id), { recursive: true, force: true });
   } catch {
     // Render files are disposable; the database record is already gone.
+  }
+  if (job.sourcePath) {
+    try {
+      const stillUsed = getDb()
+        .prepare("SELECT COUNT(*) AS count FROM jobs WHERE source_path = ?")
+        .get(job.sourcePath) as { count: number } | undefined;
+      if (!stillUsed || stillUsed.count === 0) {
+        const mediaRoot = path.resolve(getMediaDir());
+        const sourceFile = path.resolve(mediaRoot, job.sourcePath);
+        if (sourceFile.startsWith(mediaRoot + path.sep)) {
+          await rm(sourceFile, { force: true });
+        }
+      }
+    } catch {
+      // Source cleanup is best effort.
+    }
   }
   revalidateWorkspace();
   redirect("/pipeline?notice=deleted");

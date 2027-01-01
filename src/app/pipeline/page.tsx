@@ -8,6 +8,7 @@ import {
   Plus,
   RefreshCw,
   Sparkles,
+  Upload,
   Wand2,
   Zap,
 } from "lucide-react";
@@ -19,7 +20,7 @@ import StatusChip from "@/components/StatusChip";
 import SubmitButton from "@/components/SubmitButton";
 import VideoThumb from "@/components/VideoThumb";
 import VideoUploadForm from "@/components/VideoUploadForm";
-import { createVideoNowAction, runDueJobsAction } from "@/app/actions";
+import { createVideoNowAction, publishJobAction, runDueJobsAction } from "@/app/actions";
 import {
   getActiveChannel,
   getAutomation,
@@ -110,6 +111,9 @@ export default async function PipelinePage({
   const active = jobs
     .filter((job) => isActiveJob(job.status))
     .sort((a, b) => a.createdAt - b.createdAt);
+  const ready = jobs
+    .filter((job) => job.status === "ready")
+    .sort((a, b) => b.createdAt - a.createdAt);
   const worker = workerStatus();
   const tz = automation.timezone;
 
@@ -158,9 +162,12 @@ export default async function PipelinePage({
                 <p className="eyebrow">Screen recording upload</p>
                 <h2 className="display mt-1.5 text-[1.9rem]">Record it. VidPilot edits it.</h2>
                 <p className="mt-1.5 max-w-xl text-xs leading-relaxed text-muted">
-                  Upload the raw recording from your phone or computer. VidPilot cuts the
-                  quiet parts, keeps up to 6 minutes, writes the SEO, makes a preview,
-                  uploads it to YouTube and sets a thumbnail. You only record.
+                  Upload the raw recording from your phone or computer. VidPilot removes a
+                  green-screen background for the hook, starts background music at once,
+                  adds on-screen text, effects and sound effects on the loud moments, and
+                  splits a long source into videos of 4:00–6:00 with random seconds.
+                  Finished edits stay in Ready — nothing goes to YouTube until you press
+                  upload.
                 </p>
               </div>
               <span className="hidden h-10 w-10 shrink-0 place-items-center rounded-full bg-lime-soft text-forest sm:grid">
@@ -171,6 +178,73 @@ export default async function PipelinePage({
               <VideoUploadForm channelId={channel.id} />
             </div>
           </section>
+
+          {ready.length > 0 ? (
+            <section className="card mb-5 p-5 sm:p-6">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <p className="eyebrow">Ready to upload</p>
+                  <h2 className="display mt-1.5 text-[1.9rem]">Finished edits</h2>
+                  <p className="mt-1.5 text-xs leading-relaxed text-muted">
+                    These videos are edited and saved. They wait here until you upload
+                    them to YouTube.
+                  </p>
+                </div>
+                <span className="chip chip-green">{ready.length} ready</span>
+              </div>
+              <div className="mt-4 space-y-3">
+                {ready.map((job) => (
+                  <div
+                    key={job.id}
+                    className="flex flex-col gap-3 rounded-[22px] border border-line bg-[#fbf9f4] p-3.5 sm:flex-row sm:items-center"
+                  >
+                    <Link href={`/pipeline/${job.id}`} className="w-full shrink-0 sm:w-[132px]">
+                      <VideoThumb
+                        title={job.title}
+                        seed={job.id}
+                        format={job.format}
+                        imageUrl={jobThumbnailUrl(job)}
+                        className="aspect-video w-full rounded-xl"
+                        compact
+                      />
+                    </Link>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <StatusChip status={job.status} />
+                        <span className="text-[11px] text-muted">
+                          {formatDuration(job.durationSeconds)}
+                          {job.partCount > 1
+                            ? ` · Part ${job.partIndex + 1} of ${job.partCount}`
+                            : ""}
+                        </span>
+                      </div>
+                      <Link
+                        href={`/pipeline/${job.id}`}
+                        className="mt-1.5 line-clamp-1 text-[14px] font-medium tracking-[-0.01em] hover:underline hover:underline-offset-4"
+                      >
+                        {job.title}
+                      </Link>
+                      {job.error ? (
+                        <p className="mt-1 line-clamp-1 text-[11px] text-danger">{job.error}</p>
+                      ) : null}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <Link href={`/pipeline/${job.id}`} className="btn btn-ghost">
+                        Preview
+                      </Link>
+                      <form action={publishJobAction}>
+                        <input type="hidden" name="jobId" value={job.id} />
+                        <SubmitButton className="btn btn-primary" pendingLabel="Starting…">
+                          <Upload size={15} />
+                          Upload to YouTube
+                        </SubmitButton>
+                      </form>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : null}
 
           <div className="mb-3 flex items-end justify-between gap-3">
             <div>

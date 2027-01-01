@@ -13,7 +13,7 @@ import {
 } from "@/lib/schedule";
 import type { Job } from "@/lib/types";
 
-type Filter = "all" | "published" | "failed";
+type Filter = "all" | "ready" | "published" | "failed";
 
 const TRIGGER_LABELS: Record<string, string> = {
   schedule: "Scheduled",
@@ -34,6 +34,7 @@ export default function JobHistory({
   const sorted = [...jobs].sort((a, b) => b.createdAt - a.createdAt);
   const counts: Record<Filter, number> = {
     all: sorted.length,
+    ready: sorted.filter((job) => job.status === "ready").length,
     published: sorted.filter((job) => job.status === "published").length,
     failed: sorted.filter((job) => job.status === "failed").length,
   };
@@ -44,6 +45,7 @@ export default function JobHistory({
 
   const tabs: { key: Filter; label: string }[] = [
     { key: "all", label: "All videos" },
+    { key: "ready", label: "Ready" },
     { key: "published", label: "Published" },
     { key: "failed", label: "Failed" },
   ];
@@ -121,7 +123,9 @@ export default function JobHistory({
                     ? relativeTime(job.publishedAt ?? job.createdAt)
                     : job.status === "failed"
                       ? `Stopped ${relativeTime(job.updatedAt)}`
-                      : `Started ${relativeTime(job.createdAt)}`}
+                      : job.status === "ready"
+                        ? "Ready — waiting for you"
+                        : `Started ${relativeTime(job.createdAt)}`}
                   <span className="mx-1.5 opacity-40">·</span>
                   {job.durationSeconds > 0 ? formatDuration(job.durationSeconds) : "—"}
                   {job.status === "failed" && job.error ? (
@@ -137,7 +141,11 @@ export default function JobHistory({
                   {formatRunDate(job.publishedAt ?? job.createdAt, timezone)}
                 </p>
                 <p className="mt-0.5 text-[11px] text-muted">
-                  {job.status === "failed" ? "Open to retry" : "View details"}
+                  {job.status === "failed"
+                    ? "Open to retry"
+                    : job.status === "ready"
+                      ? "Ready to upload"
+                      : "View details"}
                 </p>
               </div>
               <ChevronRight
