@@ -22,6 +22,7 @@ import {
   clearGoogleCredentials,
   clearPixazoKey,
   getSavedGoogleSecret,
+  normalizeGoogleClientId,
   saveGoogleCredentials,
   savePixazoKey,
 } from "@/lib/credentials";
@@ -207,7 +208,8 @@ export async function saveGoogleKeysAction(
   _previous: FormState,
   formData: FormData,
 ): Promise<FormState> {
-  const clientId = text(formData, "clientId");
+  const rawClientId = text(formData, "clientId");
+  const clientId = normalizeGoogleClientId(rawClientId);
   const clientSecretInput = text(formData, "clientSecret");
 
   if (!clientId) {
@@ -217,7 +219,7 @@ export async function saveGoogleKeysAction(
       ts: Date.now(),
     };
   }
-  if (!clientId.endsWith(".apps.googleusercontent.com")) {
+  if (!/^[0-9A-Za-z_-]+\.apps\.googleusercontent\.com$/.test(clientId)) {
     return {
       ok: false,
       message:

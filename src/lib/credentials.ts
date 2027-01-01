@@ -13,8 +13,16 @@ export interface GoogleCredentials {
   source: CredentialSource;
 }
 
+/** Google Client IDs are plain IDs. Strip a pasted URL prefix or extra text around the ID. */
+export function normalizeGoogleClientId(value: string): string {
+  const trimmed = value.trim();
+  const match = /[0-9A-Za-z_-]+\.apps\.googleusercontent\.com/.exec(trimmed);
+  if (match) return match[0];
+  return trimmed.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+}
+
 export function getSavedGoogleClientId(): string {
-  return getMeta(KEY_GOOGLE_ID)?.trim() ?? "";
+  return normalizeGoogleClientId(getMeta(KEY_GOOGLE_ID) ?? "");
 }
 
 export function getSavedGoogleSecret(): string {
@@ -28,7 +36,7 @@ export function getGoogleCredentials(): GoogleCredentials {
   if (savedId && savedSecret) {
     return { clientId: savedId, clientSecret: savedSecret, source: "app" };
   }
-  const envId = process.env.GOOGLE_CLIENT_ID?.trim() ?? "";
+  const envId = normalizeGoogleClientId(process.env.GOOGLE_CLIENT_ID ?? "");
   const envSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() ?? "";
   if (envId && envSecret) {
     return { clientId: envId, clientSecret: envSecret, source: "env" };
