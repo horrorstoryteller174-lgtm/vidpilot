@@ -933,18 +933,64 @@ export async function uploadClaimedJob(jobId: string): Promise<void> {
 
   const mediaDir2 = path.join(getMediaDir(), currentJob.id);
   const finalPath2 = path.join(mediaDir2, "video.mp4");
+  // Verify the rendered file is really on disk; if not, try one more re-render
+  // (covers the rare case where the first re-render did not persist the file).
+  let fileOk = false;
   try {
     const stat2 = await stat(finalPath2);
-    if (stat2.size < 1000) throw new Error("empty");
+    fileOk = stat2.size >= 1000;
   } catch {
-    updateJob(currentJob.id, {
-      status: "ready",
-      progress: 100,
-      stageLabel: "Ready — upload failed, press upload to try again",
-      error: "The edited video file is missing on disk. Re-render the video first.",
-    });
-    addJobEvent(currentJob.id, "error", "Upload failed: The edited video file is missing on disk. Re-render the video first.", "error");
-    return;
+    fileOk = false;
+  }
+  if (!fileOk) {
+    const channel2 = getChannelRecord(currentJob.channelId);
+    const mediaRoot2 = path.resolve(getMediaDir());
+    const sourcePath2 = currentJob.sourcePath
+      ? path.resolve(mediaRoot2, currentJob.sourcePath)
+      : null;
+    let sourceOk2 = false;
+    if (sourcePath2 && sourcePath2.startsWith(mediaRoot2 + path.sep)) {
+      try {
+        const s = await stat(sourcePath2);
+        sourceOk2 = s.size >= 1000;
+      } catch {
+        sourceOk2 = false;
+      }
+    }
+    console.error(
+      `[upload] missing rendered file for ${currentJob.id}; finalPath=${finalPath2} sourceOk=${sourceOk2} sourcePath=${sourcePath2}`,
+    );
+    if (sourceOk2 && channel2) {
+      try {
+        await renderUploadJob(currentJob, channel2);
+        const refreshed2 = getJob(currentJob.id);
+        if (refreshed2) currentJob = refreshed2;
+        updateJob(currentJob.id, { status: "uploading", progress: 82, stageLabel: "Uploading to YouTube", error: null });
+      } catch (renderError) {
+        const renderMessage = errorText(renderError);
+        updateJob(currentJob.id, { status: "ready", progress: 100, stageLabel: "Ready — upload failed, press upload to try again", error: renderMessage });
+        addJobEvent(currentJob.id, "error", `Upload failed: ${renderMessage}`, "error");
+        return;
+      }
+    } else {
+      updateJob(currentJob.id, {
+        status: "ready",
+        progress: 100,
+        stageLabel: "Ready — upload failed, press upload to try again",
+        error: `The edited video file is missing on disk (path: ${finalPath2}). Re-upload the recording.`,
+      });
+      addJobEvent(currentJob.id, "error", `Upload failed: The edited video file is missing on disk. Re-upload the recording.`, "error");
+      return;
+    }
+    // re-check
+    try {
+      const stat3 = await stat(finalPath2);
+      if (stat3.size < 1000) throw new Error("empty");
+    } catch {
+      updateJob(currentJob.id, { status: "ready", progress: 100, stageLabel: "Ready — upload failed, press upload to try again", error: `The edited video file is missing on disk (path: ${finalPath2}).` });
+      addJobEvent(currentJob.id, "error", `Upload failed: The edited video file is missing on disk.`, "error");
+      return;
+    }
   }
 
   const automation = getAutomation(currentJob.channelId);
