@@ -277,7 +277,7 @@ export async function createUploadJob(
       description,
       JSON.stringify(plan.tags),
       JSON.stringify(metadataFromPlan(plan)),
-      now,
+      0,
       automation.privacyStatus,
       format,
       relativeSourcePath,

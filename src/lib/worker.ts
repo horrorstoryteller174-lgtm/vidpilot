@@ -3,13 +3,16 @@ import {
   enqueueDueJobs,
   recoverStaleJobs,
   runJob,
+  updateJob,
 } from "./pipeline";
+import { getJob, isActiveJob } from "./data";
 import { syncAllConnectedChannels } from "./analytics";
 
 interface WorkerState {
   started: boolean;
   ticking: boolean;
   running: Set<string>;
+  runningStarted: Map<string, number>;
   timer: ReturnType<typeof setInterval> | null;
   syncTimer: ReturnType<typeof setInterval> | null;
   bootTimer: ReturnType<typeof setTimeout> | null;
@@ -25,6 +28,7 @@ function state(): WorkerState {
       started: false,
       ticking: false,
       running: new Set<string>(),
+      runningStarted: new Map<string, number>(),
       timer: null,
       syncTimer: null,
       bootTimer: null,
@@ -58,20 +62,47 @@ export async function tick(now = Date.now()): Promise<{
   let enqueued = 0;
 
   try {
+    // Clear any in-memory job that stopped heartbeating so a stuck render
+    // cannot block the queue forever.
+    for (const runningId of [...worker.running]) {
+      const job = getJob(runningId);
+      if (!job || !isActiveJob(job.status)) {
+        worker.running.delete(runningId);
+        worker.runningStarted.delete(runningId);
+        continue;
+      }
+      const startedAt = worker.runningStarted.get(runningId) ?? now;
+      if (now - startedAt > 10 * 60 * 1000 && now - job.updatedAt > 2 * 60 * 1000) {
+        console.warn(`[worker] Failing stuck job ${runningId}.`);
+        updateJob(runningId, {
+          status: "failed",
+          stageLabel: "Needs attention",
+          error: "The render stopped responding. Retry the job to try again.",
+        });
+        worker.running.delete(runningId);
+        worker.runningStarted.delete(runningId);
+      }
+    }
     // Detects jobs left running by a crash or restart without a live heartbeat.
-    recoverStaleJobs(now);
+    const recovered = recoverStaleJobs(now);
+    if (recovered > 0) {
+      console.log(`[worker] Recovered ${recovered} stale job(s).`);
+    }
     enqueued = enqueueDueJobs(now);
     while (worker.running.size < maxConcurrent()) {
       const jobId = claimNextQueued(now);
       if (!jobId) break;
       worker.running.add(jobId);
+      worker.runningStarted.set(jobId, now);
       started.push(jobId);
+      console.log(`[worker] Started job ${jobId}.`);
       void runJob(jobId)
         .catch((error) => {
           console.error(`[worker] Unhandled job error for ${jobId}:`, error);
         })
         .finally(() => {
           worker.running.delete(jobId);
+          worker.runningStarted.delete(jobId);
         });
     }
   } catch (error) {

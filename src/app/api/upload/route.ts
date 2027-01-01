@@ -67,6 +67,7 @@ export async function POST(request: Request): Promise<Response> {
   const sourceHash = hasher.digest("hex");
   try {
     const { jobIds } = await createUploadJob({ channelId, tempPath, filename, topic, sourceHash });
+    console.log(`[upload] Created jobs ${jobIds.join(", ")} for ${filename}.`);
     void tick().catch((error) => {
       console.warn("[upload] Could not start the worker immediately:", error);
     });
