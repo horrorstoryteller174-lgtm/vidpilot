@@ -682,31 +682,10 @@ async function publishRenderedVideo(
 }
 
 /** Auto-edit path for a screen recording: edit, write SEO, keep it ready. */
-async function runUploadJob(job: Job, channel: RawChannelRow): Promise<void> {
+async function renderUploadJob(job: Job, channel: RawChannelRow): Promise<string> {
   const automation = getAutomation(job.channelId);
-  if (!channel.refresh_token_enc) {
-    throw new Error("This channel is not connected to YouTube. Reconnect it in Channels.");
-  }
-  if (!(await ffmpegAvailable())) {
-    throw new Error(
-      "FFmpeg is required for auto-edit, but it was not found. Install FFmpeg or set FFMPEG_PATH.",
-    );
-  }
-  if (!job.sourcePath) {
-    throw new Error("The uploaded recording is missing. Upload the video again.");
-  }
   const mediaRoot = path.resolve(getMediaDir());
-  const sourcePath = path.resolve(mediaRoot, job.sourcePath);
-  if (!sourcePath.startsWith(mediaRoot + path.sep)) {
-    throw new Error("The uploaded recording path is not valid.");
-  }
-  try {
-    const sourceStat = await stat(sourcePath);
-    if (sourceStat.size < 1000) throw new Error("empty");
-  } catch {
-    throw new Error("The uploaded recording is no longer on disk. Upload the video again.");
-  }
-
+  const sourcePath = path.resolve(mediaRoot, job.sourcePath as string);
   const mediaDir = path.join(getMediaDir(), job.id);
   await mkdir(mediaDir, { recursive: true });
   const finalPath = path.join(mediaDir, "video.mp4");
@@ -826,6 +805,35 @@ async function runUploadJob(job: Job, channel: RawChannelRow): Promise<void> {
     "Saved in Ready. Nothing is uploaded to YouTube until you press the upload button.",
     "info",
   );
+
+  return finalPath;
+}
+
+async function runUploadJob(job: Job, channel: RawChannelRow): Promise<void> {
+  if (!channel.refresh_token_enc) {
+    throw new Error("This channel is not connected to YouTube. Reconnect it in Channels.");
+  }
+  if (!(await ffmpegAvailable())) {
+    throw new Error(
+      "FFmpeg is required for auto-edit, but it was not found. Install FFmpeg or set FFMPEG_PATH.",
+    );
+  }
+  if (!job.sourcePath) {
+    throw new Error("The uploaded recording is missing. Upload the video again.");
+  }
+  const mediaRoot = path.resolve(getMediaDir());
+  const sourcePath = path.resolve(mediaRoot, job.sourcePath);
+  if (!sourcePath.startsWith(mediaRoot + path.sep)) {
+    throw new Error("The uploaded recording path is not valid.");
+  }
+  try {
+    const sourceStat = await stat(sourcePath);
+    if (sourceStat.size < 1000) throw new Error("empty");
+  } catch {
+    throw new Error("The uploaded recording is no longer on disk. Upload the video again.");
+  }
+
+  await renderUploadJob(job, channel);
 }
 
 /** Moves a Ready video into the uploading state exactly once. */
@@ -853,65 +861,144 @@ export async function uploadClaimedJob(jobId: string): Promise<void> {
   if (!job) return;
   const mediaDir = path.join(getMediaDir(), job.id);
   const finalPath = path.join(mediaDir, "video.mp4");
+
+  // If the rendered file is gone (for example after a server restart on an
+  // ephemeral disk) but the original recording is still on disk, re-render it
+  // automatically instead of failing. Otherwise report a clear, actionable error.
+  let currentJob = job;
   try {
-    if (!job.mediaPath) throw new Error("The edited video file was not found.");
-    try {
-      const stat = await (await import("node:fs/promises")).stat(finalPath);
-      if (stat.size < 1000) throw new Error("empty");
-    } catch {
-      throw new Error("The edited video file is missing on disk. Re-render the video first.");
+    const fileStat = await stat(finalPath);
+    if (fileStat.size < 1000) throw new Error("empty");
+    if (!currentJob.mediaPath) throw new Error("missing");
+  } catch {
+    const channel = getChannelRecord(currentJob.channelId);
+    const mediaRoot = path.resolve(getMediaDir());
+    const sourcePath = currentJob.sourcePath
+      ? path.resolve(mediaRoot, currentJob.sourcePath)
+      : null;
+    let sourceOk = false;
+    if (sourcePath && sourcePath.startsWith(mediaRoot + path.sep)) {
+      try {
+        const sourceStat = await stat(sourcePath);
+        sourceOk = sourceStat.size >= 1000;
+      } catch {
+        sourceOk = false;
+      }
     }
-    const automation = getAutomation(job.channelId);
-    const uploaded = await uploadVideo({
-      channelId: job.channelId,
-      filePath: finalPath,
-      title: job.title,
-      description: job.description,
-      tags: job.tags,
+    if (!sourceOk || !channel) {
+      updateJob(currentJob.id, {
+        status: "ready",
+        progress: 100,
+        stageLabel: "Ready — upload failed, press upload to try again",
+        error:
+          "The edited video and its original recording are no longer on disk. This usually happens after a server restart on Render. Please re-upload the recording.",
+      });
+      addJobEvent(
+        currentJob.id,
+        "error",
+        "Upload failed: The edited video and its original recording are no longer on disk. Please re-upload the recording.",
+        "error",
+      );
+      return;
+    }
+    addJobEvent(
+      currentJob.id,
+      "edit",
+      "Rendered file missing; re-rendering from the saved recording before upload.",
+      "warning",
+    );
+    try {
+      await renderUploadJob(currentJob, channel);
+    } catch (renderError) {
+      const renderMessage = errorText(renderError);
+      updateJob(currentJob.id, {
+        status: "ready",
+        progress: 100,
+        stageLabel: "Ready — upload failed, press upload to try again",
+        error: renderMessage,
+      });
+      addJobEvent(currentJob.id, "error", `Upload failed: ${renderMessage}`, "error");
+      return;
+    }
+    const refreshed = getJob(currentJob.id);
+    if (refreshed) currentJob = refreshed;
+    // Restore the uploading state that claimReadyForUpload set, since render reset it.
+    updateJob(currentJob.id, {
+      status: "uploading",
+      progress: 82,
+      stageLabel: "Uploading to YouTube",
+      error: null,
+    });
+  }
+
+  const mediaDir2 = path.join(getMediaDir(), currentJob.id);
+  const finalPath2 = path.join(mediaDir2, "video.mp4");
+  try {
+    const stat2 = await stat(finalPath2);
+    if (stat2.size < 1000) throw new Error("empty");
+  } catch {
+    updateJob(currentJob.id, {
+      status: "ready",
+      progress: 100,
+      stageLabel: "Ready — upload failed, press upload to try again",
+      error: "The edited video file is missing on disk. Re-render the video first.",
+    });
+    addJobEvent(currentJob.id, "error", "Upload failed: The edited video file is missing on disk. Re-render the video first.", "error");
+    return;
+  }
+
+  const automation = getAutomation(currentJob.channelId);
+  try {
+  const uploaded = await uploadVideo({
+      channelId: currentJob.channelId,
+      filePath: finalPath2,
+      title: currentJob.title,
+      description: currentJob.description,
+      tags: currentJob.tags,
       categoryId: automation.categoryId,
-      privacyStatus: job.privacyStatus as PrivacyStatus,
+      privacyStatus: currentJob.privacyStatus as PrivacyStatus,
       madeForKids: automation.madeForKids,
       notifySubscribers: automation.notifySubscribers,
       containsSyntheticMedia: false,
     });
-    if (job.thumbnailPath) {
+    if (currentJob.thumbnailPath) {
       try {
-        await setVideoThumbnail(job.channelId, uploaded.videoId, path.join(mediaDir, "thumbnail.jpg"));
-        addJobEvent(job.id, "upload", "Custom thumbnail set from the edited video", "info");
+        await setVideoThumbnail(currentJob.channelId, uploaded.videoId, path.join(mediaDir2, "thumbnail.jpg"));
+        addJobEvent(currentJob.id, "upload", "Custom thumbnail set from the edited video", "info");
       } catch (error) {
         addJobEvent(
-          job.id,
+          currentJob.id,
           "upload",
           `Video uploaded, but the custom thumbnail was skipped: ${errorText(error)}`,
           "warning",
         );
       }
     }
-    updateJob(job.id, {
+    updateJob(currentJob.id, {
       status: "published",
       progress: 100,
       stageLabel:
-        job.privacyStatus === "public"
+        currentJob.privacyStatus === "public"
           ? "Published to YouTube"
-          : `Uploaded as ${job.privacyStatus}`,
+          : `Uploaded as ${currentJob.privacyStatus}`,
       youtubeVideoId: uploaded.videoId,
       youtubeUrl: uploaded.url,
       publishedAt: Date.now(),
       error: null,
     });
-    addJobEvent(job.id, "publish", `Published to YouTube · ${uploaded.url}`, "success");
-    void syncChannelAnalytics(job.channelId).catch((error) => {
+    addJobEvent(currentJob.id, "publish", `Published to YouTube · ${uploaded.url}`, "success");
+    void syncChannelAnalytics(currentJob.channelId).catch((error) => {
       console.warn("[pipeline] Post-publish analytics sync failed:", error);
     });
   } catch (error) {
     const message = errorText(error);
-    updateJob(job.id, {
+    updateJob(currentJob.id, {
       status: "ready",
       progress: 100,
       stageLabel: "Ready — upload failed, press upload to try again",
       error: message,
     });
-    addJobEvent(job.id, "error", `Upload failed: ${message}`, "error");
+    addJobEvent(currentJob.id, "error", `Upload failed: ${message}`, "error");
   }
 }
 

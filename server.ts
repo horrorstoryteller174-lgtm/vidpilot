@@ -93,6 +93,12 @@ if (restore.restored) {
   console.log("[backup] Restored database from GitHub backup.");
 } else if (restore.reason === "error") {
   console.warn("[backup] Could not restore the GitHub backup. Starting with local data.");
+} else if (restore.reason === "disabled") {
+  if (process.env.NODE_ENV === "production") {
+    console.warn(
+      "[backup] GitHub backup is not configured (BACKUP_GITHUB_TOKEN / BACKUP_GITHUB_REPO). The database will NOT survive a server restart. Set these env vars to enable backup.",
+    );
+  }
 }
 
 const app = next({ dev, hostname, port });

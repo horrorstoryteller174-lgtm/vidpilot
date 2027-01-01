@@ -99,7 +99,22 @@ export async function restoreFromCloud(): Promise<{
 
   const dataDir = ensureDataDir();
   const localDb = path.join(dataDir, "vidpilot.db");
-  if (existsSync(localDb)) return { restored: false, reason: "local-exists" };
+  // Treat a missing, empty or corrupt local database as "needs restore".
+  // Hosts with an ephemeral disk sometimes leave a zero-byte or partial file.
+  let needsRestore = !existsSync(localDb);
+  if (!needsRestore) {
+    try {
+      const size = statSync(localDb).size;
+      if (size < 100) needsRestore = true;
+      else {
+        const header = readFileSync(localDb).subarray(0, 16);
+        if (header.toString("utf8") !== "SQLite format 3\u0000") needsRestore = true;
+      }
+    } catch {
+      needsRestore = true;
+    }
+  }
+  if (!needsRestore) return { restored: false, reason: "local-exists" };
 
   try {
     const url = `${fileUrl(cfg, cfg.dbPath)}?ref=${encodeURIComponent(cfg.branch)}`;
