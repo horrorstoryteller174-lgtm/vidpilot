@@ -8,6 +8,7 @@ import {
   Plus,
   RefreshCw,
   Sparkles,
+  Trash2,
   Upload,
   Wand2,
   Zap,
@@ -20,7 +21,8 @@ import StatusChip from "@/components/StatusChip";
 import SubmitButton from "@/components/SubmitButton";
 import VideoThumb from "@/components/VideoThumb";
 import VideoUploadForm from "@/components/VideoUploadForm";
-import { createVideoNowAction, publishJobAction, runDueJobsAction } from "@/app/actions";
+import { createVideoNowAction, deleteJobAction, publishJobAction, runDueJobsAction } from "@/app/actions";
+import ConfirmDialogButton from "@/components/ConfirmDialogButton";
 import {
   getActiveChannel,
   getAutomation,
@@ -240,6 +242,20 @@ export default async function PipelinePage({
                           Upload to YouTube
                         </SubmitButton>
                       </form>
+                      <ConfirmDialogButton
+                        action={deleteJobAction}
+                        fields={{ jobId: job.id }}
+                        title="Delete this video?"
+                        message={
+                          job.youtubeVideoId
+                            ? "This removes the job, its local files and log from VidPilot. The uploaded video stays live on YouTube."
+                            : "This removes the job, its local files and log from VidPilot. This cannot be undone."
+                        }
+                        confirmLabel="Delete"
+                        triggerClassName="grid h-9 w-9 place-items-center rounded-full text-muted transition-colors hover:bg-black/[0.06] hover:text-danger"
+                      >
+                        <Trash2 size={15} />
+                      </ConfirmDialogButton>
                     </div>
                   </div>
                 ))}

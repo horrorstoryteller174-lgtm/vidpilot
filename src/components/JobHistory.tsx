@@ -2,9 +2,11 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Trash2 } from "lucide-react";
 import StatusChip from "./StatusChip";
 import VideoThumb from "./VideoThumb";
+import ConfirmDialogButton from "./ConfirmDialogButton";
+import { deleteJobAction } from "@/app/actions";
 import { jobThumbnailUrl } from "@/lib/format";
 import {
   formatDuration,
@@ -90,70 +92,97 @@ export default function JobHistory({
         </div>
       ) : (
         <div className="mt-2 -mx-1.5">
-          {visible.map((job) => (
-            <Link
+          {visible.map((job) => {
+            const isActive =
+              job.status === "queued" ||
+              job.status === "scripting" ||
+              job.status === "generating" ||
+              job.status === "uploading";
+            return (
+            <div
               key={job.id}
-              href={`/pipeline/${job.id}`}
-              className="group flex items-center gap-3 rounded-2xl px-2 py-3 transition-colors hover:bg-[#f7f4ed] sm:gap-4"
+              className="group flex items-center gap-2 rounded-2xl px-2 py-3 transition-colors hover:bg-[#f7f4ed] sm:gap-3"
             >
-              <div className="w-[86px] shrink-0 sm:w-[112px]">
-                <VideoThumb
-                  title={job.title}
-                  seed={job.id}
-                  format={job.format}
-                  imageUrl={jobThumbnailUrl(job)}
-                  className="aspect-video w-full rounded-xl"
-                  compact
-                />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <StatusChip status={job.status} />
-                  <span className="text-[11px] text-muted">
-                    {job.format === "short" ? "Shorts" : "Long-form"}
-                    <span className="mx-1.5 opacity-40">·</span>
-                    {TRIGGER_LABELS[job.triggerSource] ?? "Manual"}
-                  </span>
+              <Link
+                href={`/pipeline/${job.id}`}
+                className="flex min-w-0 flex-1 items-center gap-3 sm:gap-4"
+              >
+                <div className="w-[86px] shrink-0 sm:w-[112px]">
+                  <VideoThumb
+                    title={job.title}
+                    seed={job.id}
+                    format={job.format}
+                    imageUrl={jobThumbnailUrl(job)}
+                    className="aspect-video w-full rounded-xl"
+                    compact
+                  />
                 </div>
-                <p className="mt-1.5 line-clamp-1 text-[14px] font-medium tracking-[-0.01em] group-hover:underline group-hover:underline-offset-4">
-                  {job.title}
-                </p>
-                <p className="mt-0.5 text-[11px] text-muted">
-                  {job.status === "published"
-                    ? relativeTime(job.publishedAt ?? job.createdAt)
-                    : job.status === "failed"
-                      ? `Stopped ${relativeTime(job.updatedAt)}`
-                      : job.status === "ready"
-                        ? "Ready — waiting for you"
-                        : `Started ${relativeTime(job.createdAt)}`}
-                  <span className="mx-1.5 opacity-40">·</span>
-                  {job.durationSeconds > 0 ? formatDuration(job.durationSeconds) : "—"}
-                  {job.status === "failed" && job.error ? (
-                    <>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <StatusChip status={job.status} />
+                    <span className="text-[11px] text-muted">
+                      {job.format === "short" ? "Shorts" : "Long-form"}
                       <span className="mx-1.5 opacity-40">·</span>
-                      <span className="text-danger">Needs attention</span>
-                    </>
-                  ) : null}
-                </p>
-              </div>
-              <div className="hidden shrink-0 text-right md:block">
-                <p className="text-xs font-medium text-ink-soft">
-                  {formatRunDate(job.publishedAt ?? job.createdAt, timezone)}
-                </p>
-                <p className="mt-0.5 text-[11px] text-muted">
-                  {job.status === "failed"
-                    ? "Open to retry"
-                    : job.status === "ready"
-                      ? "Ready to upload"
-                      : "View details"}
-                </p>
-              </div>
-              <ChevronRight
-                size={16}
-                className="shrink-0 text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-ink"
-              />
-            </Link>
-          ))}
+                      {TRIGGER_LABELS[job.triggerSource] ?? "Manual"}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 line-clamp-1 text-[14px] font-medium tracking-[-0.01em] group-hover:underline group-hover:underline-offset-4">
+                    {job.title}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-muted">
+                    {job.status === "published"
+                      ? relativeTime(job.publishedAt ?? job.createdAt)
+                      : job.status === "failed"
+                        ? `Stopped ${relativeTime(job.updatedAt)}`
+                        : job.status === "ready"
+                          ? "Ready — waiting for you"
+                          : `Started ${relativeTime(job.createdAt)}`}
+                    <span className="mx-1.5 opacity-40">·</span>
+                    {job.durationSeconds > 0 ? formatDuration(job.durationSeconds) : "—"}
+                    {job.status === "failed" && job.error ? (
+                      <>
+                        <span className="mx-1.5 opacity-40">·</span>
+                        <span className="text-danger">Needs attention</span>
+                      </>
+                    ) : null}
+                  </p>
+                </div>
+                <div className="hidden shrink-0 text-right md:block">
+                  <p className="text-xs font-medium text-ink-soft">
+                    {formatRunDate(job.publishedAt ?? job.createdAt, timezone)}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-muted">
+                    {job.status === "failed"
+                      ? "Open to retry"
+                      : job.status === "ready"
+                        ? "Ready to upload"
+                        : "View details"}
+                  </p>
+                </div>
+                <ChevronRight
+                  size={16}
+                  className="shrink-0 text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-ink"
+                />
+              </Link>
+              {!isActive ? (
+                <ConfirmDialogButton
+                  action={deleteJobAction}
+                  fields={{ jobId: job.id }}
+                  title="Delete this video?"
+                  message={
+                    job.youtubeVideoId
+                      ? "This removes the job, its local files and log from VidPilot. The uploaded video stays live on YouTube."
+                      : "This removes the job, its local files and log from VidPilot. This cannot be undone."
+                  }
+                  confirmLabel="Delete"
+                  triggerClassName="grid h-8 w-8 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-black/[0.06] hover:text-danger"
+                >
+                  <Trash2 size={15} />
+                </ConfirmDialogButton>
+              ) : null}
+            </div>
+            );
+          })}
         </div>
       )}
     </div>
