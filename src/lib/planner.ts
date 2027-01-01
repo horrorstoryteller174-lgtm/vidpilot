@@ -436,6 +436,9 @@ function cleanUploadTopic(value: string): string {
     .replace(/\s+-\s+/g, " ")
     .replace(/\b(2160p|1440p|1080p|720p|480p|4k|60fps|30fps|hdr)\b/gi, " ")
     .replace(/\b(screen[ -]?recording|screen[ -]?record|recording|vidpilot)\b/gi, " ")
+    .replace(/\b\d{4}[-_]?\d{2}[-_]?\d{2}\b/g, " ")
+    .replace(/\b\d{1,2}[-_:]\d{2}[-_:]\d{2}\b/g, " ")
+    .replace(/\bvideo\b/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -459,16 +462,16 @@ export function buildUploadPlan(input: UploadPlanInput): VideoPlan {
 
   const uploadTemplates = gaming
     ? [
-        "{subject} — Full Gameplay",
-        "{subject} Gameplay Highlights",
-        "{subject} — Best Moments",
-        "{subject} Gameplay Walkthrough",
+        "You Won't Believe This {subject} Gameplay",
+        "{subject} — Best Moments You Missed",
+        "This {subject} Play Is Insane",
+        "{subject} Gameplay — Watch Till The End",
       ]
     : [
-        "{subject} — Full Video",
-        "{subject} in Action",
-        "{subject} — Highlights",
-        "{subject}: Watch Now",
+        "You Need To See This {subject}",
+        "{subject} — The Part Nobody Talks About",
+        "This {subject} Moment Is Wild",
+        "{subject} — Watch Before It's Gone",
       ];
 
   let title: string;

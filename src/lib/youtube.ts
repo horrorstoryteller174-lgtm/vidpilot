@@ -426,19 +426,21 @@ export async function uploadVideo(
     throw new YouTubeError("YouTube did not return an upload session.", 502);
   }
 
+  const CHUNK_SIZE = 5 * 1024 * 1024; // 5 MB chunks for reliability on free hosting
   let offset = 0;
   let stalled = 0;
   while (offset < totalBytes) {
-    const end = totalBytes - 1;
+    const chunkEnd = Math.min(offset + CHUNK_SIZE, totalBytes) - 1;
+    const chunkSize = chunkEnd - offset + 1;
     const put = await fetch(sessionUrl, {
       method: "PUT",
       headers: {
         Authorization: `Bearer ${accessToken}`,
         "Content-Type": "video/mp4",
-        "Content-Length": String(totalBytes - offset),
-        "Content-Range": `bytes ${offset}-${end}/${totalBytes}`,
+        "Content-Length": String(chunkSize),
+        "Content-Range": `bytes ${offset}-${chunkEnd}/${totalBytes}`,
       },
-      body: blob.slice(offset),
+      body: blob.slice(offset, offset + chunkSize),
       cache: "no-store",
     });
 
@@ -462,18 +464,20 @@ export async function uploadVideo(
       continue;
     }
 
+    if (put.status === 200 || put.status === 201) {
+      const payload = (await put.json()) as { id?: string };
+      if (!payload.id) {
+        throw new YouTubeError("YouTube accepted the upload but returned no video id.", 502);
+      }
+      return {
+        videoId: payload.id,
+        url: `https://www.youtube.com/watch?v=${payload.id}`,
+      };
+    }
+
     if (!put.ok) {
       throw new YouTubeError(`YouTube upload failed: ${await readGoogleError(put)}`, put.status);
     }
-
-    const payload = (await put.json()) as { id?: string };
-    if (!payload.id) {
-      throw new YouTubeError("YouTube accepted the upload but returned no video id.", 502);
-    }
-    return {
-      videoId: payload.id,
-      url: `https://www.youtube.com/watch?v=${payload.id}`,
-    };
   }
 
   throw new YouTubeError("YouTube upload ended without a video id.", 502);

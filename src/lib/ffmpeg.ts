@@ -135,7 +135,7 @@ export async function concatVideos(
     const filters = clipPaths
       .map(
         (_, index) =>
-          `[${index}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v${index}]`,
+          `[${index}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=30,format=yuv420p[v${index}]`,
       )
       .join(";");
     const inputs = clipPaths.map((_, index) => `[v${index}]`).join("");
@@ -654,7 +654,7 @@ export async function renderEditedVideo(
     });
   });
 
-  const norm = `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=${FPS}`;
+  const norm = `scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,fps=${FPS}`;
   // The green intro is added before the main cut, so its filter timestamps
   // start later than the timestamps used by the subtitles.
   const mainHighlights = highlights
@@ -693,7 +693,7 @@ export async function renderEditedVideo(
     const g = greenSeconds.toFixed(3);
     filters.push(`[0:v]split=3[gsrc][gmain][gbg]`);
     filters.push(
-      `[gsrc]trim=start=0:end=${g},setpts=PTS-STARTPTS,chromakey=0x00FF00:0.32:0.12,format=yuva420p,scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1,fps=${FPS}[gv]`,
+      `[gsrc]trim=start=0:end=${g},setpts=PTS-STARTPTS,chromakey=0x00FF00:0.32:0.12,format=yuva420p,scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,fps=${FPS}[gv]`,
     );
     filters.push(
       `[gbg]trim=start=${g}:end=${(greenSeconds * 2).toFixed(3)},setpts=PTS-STARTPTS,${norm},tpad=stop_mode=clone:stop_duration=${g},scale=320:-2,boxblur=8:2,scale=${W}:${H},eq=brightness=-0.32:saturation=1.3[bv]`,
@@ -847,7 +847,7 @@ export async function montageVideo(input: {
     filters.push("[acat]loudnorm=I=-16:TP=-1.5:LRA=11[aout]");
   }
   filters.push(
-    "[vcat]scale=w='min(1920,iw)':h='min(1920,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,fps=30,format=yuv420p[vout]",
+    "[vcat]scale=w='min(1920,iw)':h='min(1920,ih)':force_original_aspect_ratio=increase:force_divisible_by=2,fps=30,format=yuv420p[vout]",
   );
 
   const args = [

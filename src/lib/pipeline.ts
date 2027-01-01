@@ -855,6 +855,12 @@ export async function uploadClaimedJob(jobId: string): Promise<void> {
   const finalPath = path.join(mediaDir, "video.mp4");
   try {
     if (!job.mediaPath) throw new Error("The edited video file was not found.");
+    try {
+      const stat = await (await import("node:fs/promises")).stat(finalPath);
+      if (stat.size < 1000) throw new Error("empty");
+    } catch {
+      throw new Error("The edited video file is missing on disk. Re-render the video first.");
+    }
     const automation = getAutomation(job.channelId);
     const uploaded = await uploadVideo({
       channelId: job.channelId,
