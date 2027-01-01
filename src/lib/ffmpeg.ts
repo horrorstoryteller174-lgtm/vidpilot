@@ -483,12 +483,12 @@ function buildAssFile(input: {
   format: "long" | "short";
 }): string {
   const long = input.format === "long";
-  const width = long ? 1920 : 1080;
-  const height = long ? 1080 : 1920;
-  const hookSize = long ? 142 : 118;
-  const capSize = long ? 102 : 86;
-  const hookY = long ? 300 : 540;
-  const capY = long ? 880 : 1430;
+  const width = long ? 1280 : 720;
+  const height = long ? 720 : 1280;
+  const hookSize = long ? 96 : 80;
+  const capSize = long ? 68 : 58;
+  const hookY = long ? 200 : 360;
+  const capY = long ? 585 : 955;
   const hookText = wrapOverlayText(
     assText(input.hook).toUpperCase(),
     long ? 16 : 14,
@@ -565,8 +565,10 @@ export async function renderEditedVideo(
 ): Promise<EditedVideoResult> {
   const partDur = Math.max(0.5, input.endSeconds - input.startSeconds);
   const long = input.format === "long";
-  const W = long ? 1920 : 1080;
-  const H = long ? 1080 : 1920;
+  // 720p keeps memory and CPU low enough for a free 512 MB hosting instance.
+  const W = long ? 1280 : 720;
+  const H = long ? 720 : 1280;
+  const FPS = 24;
   const { hook, captions } = buildOverlayTexts({
     topic: input.topic,
     title: input.title,
@@ -639,7 +641,7 @@ export async function renderEditedVideo(
     });
   });
 
-  const norm = `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=30`;
+  const norm = `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=${FPS}`;
   // The green intro is added before the main cut, so its filter timestamps
   // start later than the timestamps used by the subtitles.
   const mainHighlights = highlights
@@ -678,13 +680,13 @@ export async function renderEditedVideo(
     const g = greenSeconds.toFixed(3);
     filters.push(`[0:v]split=3[gsrc][gmain][gbg]`);
     filters.push(
-      `[gsrc]trim=start=0:end=${g},setpts=PTS-STARTPTS,chromakey=0x00FF00:0.32:0.12,format=yuva420p,scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1,fps=30[gv]`,
+      `[gsrc]trim=start=0:end=${g},setpts=PTS-STARTPTS,chromakey=0x00FF00:0.32:0.12,format=yuva420p,scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1,fps=${FPS}[gv]`,
     );
     filters.push(
-      `[gbg]trim=start=${g}:end=${(greenSeconds * 2).toFixed(3)},setpts=PTS-STARTPTS,${norm},tpad=stop_mode=clone:stop_duration=${g},boxblur=24:2,eq=brightness=-0.32:saturation=1.3[bv]`,
+      `[gbg]trim=start=${g}:end=${(greenSeconds * 2).toFixed(3)},setpts=PTS-STARTPTS,${norm},tpad=stop_mode=clone:stop_duration=${g},scale=320:-2,boxblur=8:2,scale=${W}:${H},eq=brightness=-0.32:saturation=1.3[bv]`,
     );
     filters.push(
-      `[bv][gv]overlay=(W-w)/2:(H-h)/2:shortest=1,setsar=1,fps=30,format=yuv420p[introv]`,
+      `[bv][gv]overlay=(W-w)/2:(H-h)/2:shortest=1,setsar=1,fps=${FPS},format=yuv420p[introv]`,
     );
     filters.push(
       `[gmain]trim=start=${g}:end=${partDur.toFixed(3)},setpts=PTS-STARTPTS,${norm},${focused(false)}[mv]`,
@@ -710,6 +712,11 @@ export async function renderEditedVideo(
     "-hide_banner",
     "-loglevel",
     "error",
+    // One filter thread and one encoder thread keep memory low on free hosts.
+    "-filter_complex_threads",
+    "1",
+    "-threads",
+    "1",
     "-ss",
     input.startSeconds.toFixed(3),
     "-t",
@@ -757,20 +764,22 @@ export async function renderEditedVideo(
     "-c:v",
     "libx264",
     "-preset",
-    "veryfast",
+    "ultrafast",
     "-crf",
-    "22",
+    "24",
+    "-threads",
+    "1",
     "-pix_fmt",
     "yuv420p",
     "-c:a",
     "aac",
     "-b:a",
-    "160k",
+    "128k",
     "-movflags",
     "+faststart",
     input.outputPath,
   );
-  await runFfmpeg(args, 25 * 60 * 1000, { ...process.env, FONTCONFIG_FILE: fontConfig });
+  await runFfmpeg(args, 90 * 60 * 1000, { ...process.env, FONTCONFIG_FILE: fontConfig });
   if (!(await fileHasContent(input.outputPath))) {
     throw new Error("FFmpeg produced an empty video during the auto-edit.");
   }

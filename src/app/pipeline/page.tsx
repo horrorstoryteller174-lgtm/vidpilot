@@ -162,7 +162,8 @@ export default async function PipelinePage({
                 <p className="eyebrow">Screen recording upload</p>
                 <h2 className="display mt-1.5 text-[1.9rem]">Record it. VidPilot edits it.</h2>
                 <p className="mt-1.5 max-w-xl text-xs leading-relaxed text-muted">
-                  Upload the raw recording from your phone or computer. VidPilot removes a
+                  Upload one or several raw recordings from your phone or computer at once.
+                  VidPilot edits them in the background, one by one. It removes a
                   green-screen background for the hook, starts background music at once,
                   adds on-screen text, effects and sound effects on the loud moments, and
                   splits a long source into videos of 4:00–6:00 with random seconds.

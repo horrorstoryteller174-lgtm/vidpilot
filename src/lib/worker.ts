@@ -38,8 +38,9 @@ function unrefTimer(timer: unknown): void {
 }
 
 function maxConcurrent(): number {
-  const value = Number(process.env.WORKER_CONCURRENCY || 2);
-  return Number.isFinite(value) && value > 0 ? Math.min(4, Math.trunc(value)) : 2;
+  // Free hosting has one shared CPU and 512 MB RAM, so edits run one at a time.
+  const value = Number(process.env.WORKER_CONCURRENCY || 1);
+  return Number.isFinite(value) && value > 0 ? Math.min(4, Math.trunc(value)) : 1;
 }
 
 /**
@@ -57,6 +58,8 @@ export async function tick(now = Date.now()): Promise<{
   let enqueued = 0;
 
   try {
+    // Detects jobs left running by a crash or restart without a live heartbeat.
+    recoverStaleJobs(now);
     enqueued = enqueueDueJobs(now);
     while (worker.running.size < maxConcurrent()) {
       const jobId = claimNextQueued(now);
