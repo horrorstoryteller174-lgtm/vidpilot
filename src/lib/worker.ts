@@ -1,12 +1,10 @@
 import {
   claimNextQueued,
-  enqueueDueJobs,
   recoverStaleJobs,
   runJob,
   updateJob,
 } from "./pipeline";
 import { getJob, isActiveJob } from "./data";
-import { syncAllConnectedChannels } from "./analytics";
 
 interface WorkerState {
   started: boolean;
@@ -14,8 +12,6 @@ interface WorkerState {
   running: Set<string>;
   runningStarted: Map<string, number>;
   timer: ReturnType<typeof setInterval> | null;
-  syncTimer: ReturnType<typeof setInterval> | null;
-  bootTimer: ReturnType<typeof setTimeout> | null;
 }
 
 const globalWorker = globalThis as unknown as {
@@ -30,8 +26,6 @@ function state(): WorkerState {
       running: new Set<string>(),
       runningStarted: new Map<string, number>(),
       timer: null,
-      syncTimer: null,
-      bootTimer: null,
     };
   }
   return globalWorker.__vidpilotWorker;
@@ -47,10 +41,7 @@ function maxConcurrent(): number {
   return Number.isFinite(value) && value > 0 ? Math.min(4, Math.trunc(value)) : 1;
 }
 
-/**
- * Enqueues due scheduled videos and starts queued jobs without blocking the
- * caller. Safe to call repeatedly; overlapping ticks are ignored.
- */
+/** Starts queued edits without blocking the caller. Overlapping ticks are ignored. */
 export async function tick(now = Date.now()): Promise<{
   enqueued: number;
   started: string[];
@@ -59,11 +50,8 @@ export async function tick(now = Date.now()): Promise<{
   if (worker.ticking) return { enqueued: 0, started: [] };
   worker.ticking = true;
   const started: string[] = [];
-  let enqueued = 0;
 
   try {
-    // Clear any in-memory job that stopped heartbeating so a stuck render
-    // cannot block the queue forever.
     for (const runningId of [...worker.running]) {
       const job = getJob(runningId);
       if (!job || !isActiveJob(job.status)) {
@@ -77,18 +65,16 @@ export async function tick(now = Date.now()): Promise<{
         updateJob(runningId, {
           status: "failed",
           stageLabel: "Needs attention",
-          error: "The render stopped responding. Retry the job to try again.",
+          error: "The edit stopped responding. Press Retry edit to try again.",
         });
         worker.running.delete(runningId);
         worker.runningStarted.delete(runningId);
       }
     }
-    // Detects jobs left running by a crash or restart without a live heartbeat.
     const recovered = recoverStaleJobs(now);
     if (recovered > 0) {
       console.log(`[worker] Recovered ${recovered} stale job(s).`);
     }
-    enqueued = enqueueDueJobs(now);
     while (worker.running.size < maxConcurrent()) {
       const jobId = claimNextQueued(now);
       if (!jobId) break;
@@ -111,7 +97,7 @@ export async function tick(now = Date.now()): Promise<{
     worker.ticking = false;
   }
 
-  return { enqueued, started };
+  return { enqueued: 0, started };
 }
 
 export function startWorker(): void {
@@ -135,23 +121,7 @@ export function startWorker(): void {
   unrefTimer(worker.timer);
 
   void tick();
-
-  worker.syncTimer = setInterval(
-    () => {
-      void syncAllConnectedChannels().catch((error) => {
-        console.warn("[worker] Analytics sync pass failed:", error);
-      });
-    },
-    15 * 60 * 1000,
-  );
-  unrefTimer(worker.syncTimer);
-
-  worker.bootTimer = setTimeout(() => {
-    void syncAllConnectedChannels().catch(() => undefined);
-  }, 20_000);
-  unrefTimer(worker.bootTimer);
-
-  console.log("[worker] Autopilot worker is running.");
+  console.log("[worker] Auto-montage worker is running.");
 }
 
 export function workerStatus(): { started: boolean; running: number } {

@@ -329,6 +329,33 @@ export function listJobs(channelId: string, limit = 50): Job[] {
   return rows.map(mapJob);
 }
 
+export function listAllJobs(limit = 80): Job[] {
+  const rows = getDb()
+    .prepare("SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?")
+    .all(limit) as unknown as RawJobRow[];
+  return rows.map(mapJob);
+}
+
+export const WORKSPACE_CHANNEL_ID = "local";
+
+/** Returns the single local workspace row, creating it when needed. */
+export function ensureWorkspaceChannel(): RawChannelRow {
+  const db = getDb();
+  const existing = db
+    .prepare("SELECT * FROM channels WHERE id = ?")
+    .get(WORKSPACE_CHANNEL_ID) as unknown as RawChannelRow | undefined;
+  if (existing) return existing;
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO channels (id, youtube_channel_id, title, handle, description, thumbnail_url, custom_url,
+      is_demo, is_active, token_status, subscriber_count, view_count, video_count, connected_at, created_at, updated_at)
+     VALUES (?, NULL, 'My videos', NULL, NULL, NULL, NULL, 0, 1, 'ok', 0, 0, 0, ?, ?, ?)`,
+  ).run(WORKSPACE_CHANNEL_ID, now, now, now);
+  return db
+    .prepare("SELECT * FROM channels WHERE id = ?")
+    .get(WORKSPACE_CHANNEL_ID) as unknown as RawChannelRow;
+}
+
 export function getJob(jobId: string): Job | undefined {
   const row = getDb().prepare("SELECT * FROM jobs WHERE id = ?").get(jobId) as unknown as
     | RawJobRow

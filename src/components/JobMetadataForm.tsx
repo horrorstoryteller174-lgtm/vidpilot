@@ -17,7 +17,6 @@ export default function JobMetadataForm({ job }: { job: Job }) {
     .split(/[,\n]/)
     .map((tag) => tag.trim())
     .filter(Boolean);
-  const canPushToYouTube = Boolean(job.youtubeVideoId) && job.status === "published";
 
   return (
     <form action={formAction} className="mt-5 space-y-4">
@@ -26,17 +25,14 @@ export default function JobMetadataForm({ job }: { job: Job }) {
       {locked ? (
         <div className="flex items-start gap-2 rounded-2xl bg-amber-soft px-3.5 py-3 text-xs leading-relaxed text-[#7c5614]">
           <Lock size={14} className="mt-0.5 shrink-0" />
-          <span>
-            Metadata unlocks when the render finishes. The worker uploads the title,
-            description and tags shown here.
-          </span>
+          <span>Title, description and tags unlock when the edit finishes.</span>
         </div>
       ) : null}
 
       <div>
         <div className="flex items-center justify-between gap-3">
           <label className="field-label" htmlFor={`job-title-${job.id}`}>
-            Title
+            Title for YouTube
           </label>
           <span
             className={`text-[11px] tabular-nums ${
@@ -77,7 +73,8 @@ export default function JobMetadataForm({ job }: { job: Job }) {
           disabled={locked}
         />
         <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
-          Chapters use lines like <code className="font-mono text-[10px]">00:08 Scene name</code>.
+          Copy this text when you upload the video. Chapters use lines like{" "}
+          <code className="font-mono text-[10px]">00:08 Scene name</code>.
         </p>
       </div>
 
@@ -120,12 +117,8 @@ export default function JobMetadataForm({ job }: { job: Job }) {
         </div>
       ) : null}
 
-      <SubmitButton
-        className="btn btn-primary w-full"
-        pendingLabel={canPushToYouTube ? "Saving to YouTube…" : "Saving metadata…"}
-        disabled={locked}
-      >
-        {canPushToYouTube ? "Save & push to YouTube" : "Save metadata"}
+      <SubmitButton className="btn btn-primary w-full" pendingLabel="Saving…" disabled={locked}>
+        Save title, description and tags
       </SubmitButton>
     </form>
   );

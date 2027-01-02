@@ -4,36 +4,25 @@ import { notFound } from "next/navigation";
 import {
   AlertTriangle,
   ArrowLeft,
-  ArrowUpRight,
   Check,
   Clock3,
-  ExternalLink,
+  Download,
+  ImageDown,
   ListVideo,
   RotateCcw,
-  Search,
-  ShieldCheck,
   Sparkles,
   Trash2,
-  Upload,
-  Wand2,
   X,
 } from "lucide-react";
 import AutoRefresh from "@/components/AutoRefresh";
 import ConfirmDialogButton from "@/components/ConfirmDialogButton";
 import Flash from "@/components/Flash";
 import JobMetadataForm from "@/components/JobMetadataForm";
-import SmartLink from "@/components/SmartLink";
 import StatusChip from "@/components/StatusChip";
 import SubmitButton from "@/components/SubmitButton";
 import VideoThumb from "@/components/VideoThumb";
-import { deleteJobAction, publishJobAction, retryJobAction } from "@/app/actions";
-import {
-  getAutomation,
-  getChannel,
-  getJob,
-  getJobEvents,
-  isActiveJob,
-} from "@/lib/data";
+import { deleteJobAction, retryJobAction } from "@/app/actions";
+import { getJob, getJobEvents, isActiveJob } from "@/lib/data";
 import { flashFromSearch } from "@/lib/notices";
 import {
   formatSeconds,
@@ -41,11 +30,7 @@ import {
   jobVideoUrl,
   scoreMeta,
 } from "@/lib/format";
-import {
-  formatDateTimeLocal,
-  formatRunDateTime,
-  relativeTime,
-} from "@/lib/schedule";
+import { formatDateTimeLocal, relativeTime } from "@/lib/schedule";
 import type { FlashMessage } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -62,30 +47,11 @@ export async function generateMetadata({
   return { title: job?.title ?? "Video" };
 }
 
-const AI_STEPS = [
-  { label: "Idea & SEO", desc: "Topic, script, title, tags" },
-  { label: "Render", desc: "Scenes generated and joined" },
-  { label: "Upload", desc: "YouTube upload + thumbnail" },
-  { label: "Live", desc: "Available on the channel" },
-];
-
-const UPLOAD_STEPS = [
+const STEPS = [
   { label: "Auto-edit", desc: "Hook, music, text, effects" },
-  { label: "SEO & preview", desc: "Title, tags, chapters, thumbnail" },
-  { label: "Ready", desc: "Saved until you press upload" },
-  { label: "Uploaded", desc: "YouTube upload + thumbnail" },
+  { label: "Thumbnail & text", desc: "Thumbnail, title, tags" },
+  { label: "Ready", desc: "Download video and thumbnail" },
 ];
-
-function triggerLabel(trigger: string): string {
-  const labels: Record<string, string> = {
-    schedule: "Autopilot schedule",
-    manual: "Manual request",
-    coach: "Coach experiment",
-    system: "System",
-    upload: "Screen upload",
-  };
-  return labels[trigger] ?? trigger;
-}
 
 export default async function JobPage({
   params,
@@ -98,109 +64,43 @@ export default async function JobPage({
   const query = await searchParams;
   const job = getJob(id);
   if (!job) notFound();
-  const channel = getChannel(job.channelId);
-  if (!channel) notFound();
 
-  const automation = getAutomation(channel.id);
   const events = getJobEvents(job.id);
-  const tz = automation.timezone;
+  const tz = "UTC";
   const active = isActiveJob(job.status);
+  const ready = (job.status === "ready" || job.status === "published") && Boolean(job.mediaPath);
   const videoUrl = jobVideoUrl(job);
   const thumbnailUrl = jobThumbnailUrl(job);
   const score = job.metadata.seo.score;
   const checks = job.metadata.seo.checks ?? [];
   const keyword = job.metadata.seo.keyword || job.topic || "focus topic";
   const scoreLabel = scoreMeta(score);
-  const totalScenes = job.scenes.reduce((sum, scene) => sum + scene.duration, 0);
-  const steps = job.source === "upload" ? UPLOAD_STEPS : AI_STEPS;
 
   const notices: Record<string, FlashMessage> = {
-    created: {
-      type: "success",
-      message:
-        "Video created. The worker starts within a few seconds and this page updates itself.",
-    },
-    coach: {
-      type: "success",
-      message: "Coach experiment added. The worker starts it within a few seconds.",
-    },
     retry: {
       type: "success",
-      message: "Job queued for another attempt. Progress will appear here.",
+      message: "Job queued for another edit. Progress will appear here.",
     },
   };
   const flash = flashFromSearch(query, { notices });
 
-  const reached =
-    job.status === "published"
-      ? steps.length - 1
-      : job.status === "failed"
-        ? job.progress >= 75
-          ? 2
-          : job.progress >= 15
-            ? 1
-            : 0
-        : job.status === "ready" || job.status === "uploading"
-          ? 3
-          : job.status === "generating" || job.status === "scripting"
-            ? job.source === "upload"
-              ? 0
-              : 1
-            : 0;
-
   const stepState = (index: number): "done" | "active" | "error" | "pending" => {
-    if (job.status === "published") return "done";
-    if (index < reached) return "done";
-    if (index === reached) return job.status === "failed" ? "error" : "active";
+    if (job.status === "ready" || job.status === "published") return "done";
+    if (job.status === "failed") {
+      const failedAt = job.progress >= 70 ? 2 : job.progress >= 25 ? 1 : 0;
+      if (index < failedAt) return "done";
+      return index === failedAt ? "error" : "pending";
+    }
+    if (active) {
+      const activeAt =
+        job.status === "queued" ? 0 : job.progress >= 72 ? 2 : job.progress >= 30 ? 1 : 0;
+      if (index < activeAt) return "done";
+      return index === activeAt ? "active" : "pending";
+    }
     return "pending";
   };
 
-  const detailRows: { label: string; value: string; href?: string }[] = [
-    { label: "Channel", value: channel.title },
-    {
-      label: "Format",
-      value:
-        job.source === "upload"
-          ? `${job.format === "short" ? "Shorts · 9:16" : "Long-form · 16:9"} · ${formatSeconds(job.durationSeconds)}`
-          : job.format === "short"
-            ? `Shorts · 9:16 · ${job.scenes.length} scenes`
-            : `Long-form · 16:9 · ${job.scenes.length} scenes`,
-    },
-    {
-      label: "Privacy",
-      value: job.privacyStatus.charAt(0).toUpperCase() + job.privacyStatus.slice(1),
-    },
-    { label: "Scheduled slot", value: formatRunDateTime(job.scheduledFor, tz) },
-    { label: "Created", value: formatRunDateTime(job.createdAt, tz) },
-    {
-      label: "Published",
-      value: job.publishedAt ? formatRunDateTime(job.publishedAt, tz) : "Not yet",
-    },
-    {
-      label: job.source === "upload" ? "Montage engine" : "Render engine",
-      value: job.provider,
-    },
-    { label: "Triggered by", value: triggerLabel(job.triggerSource) },
-    { label: "Attempts", value: String(job.attempts) },
-    ...(job.youtubeVideoId
-      ? [{ label: "YouTube ID", value: job.youtubeVideoId }]
-      : []),
-    {
-      label: "AI disclosure",
-      value:
-        job.source === "upload"
-          ? "Not flagged — real recorded footage"
-          : "Altered or synthetic content flagged on upload",
-    },
-    ...(job.source === "upload" && job.partCount > 1
-      ? [
-          {
-            label: "Split",
-            value: `Part ${job.partIndex + 1} of ${job.partCount} · source ${formatSeconds(Math.round(job.partStart))}–${formatSeconds(Math.round(job.partEnd))}`,
-          },
-        ]
-      : []),
-  ];
+  const downloadBase = `/api/media/${job.id}`;
 
   return (
     <>
@@ -209,11 +109,11 @@ export default async function JobPage({
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
-          href="/pipeline"
+          href="/"
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-soft transition-colors hover:text-ink"
         >
           <ArrowLeft size={15} />
-          Back to pipeline
+          Back to studio
         </Link>
         <div className="flex flex-wrap items-center gap-2">
           <StatusChip status={job.status} />
@@ -226,7 +126,7 @@ export default async function JobPage({
       <header className="mt-5 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
         <div className="min-w-0">
           <p className="eyebrow">
-            {channel.title}
+            Studio
             <span className="opacity-40">/</span>
             <span className="font-mono text-[10px] normal-case tracking-normal">{job.id}</span>
           </p>
@@ -234,55 +134,51 @@ export default async function JobPage({
             {job.title}
           </h1>
           <p className="mt-3 text-sm leading-relaxed text-ink-soft">
-            {job.status === "published"
-              ? `${job.privacyStatus === "public" ? "Published" : `Uploaded as ${job.privacyStatus}`} ${relativeTime(job.publishedAt ?? job.updatedAt)} · ${formatRunDateTime(job.publishedAt ?? job.updatedAt, tz)}`
-              : job.status === "failed"
-                ? `Stopped after ${job.attempts} attempt${job.attempts === 1 ? "" : "s"} · ${relativeTime(job.updatedAt)}`
-                : job.status === "ready"
-                  ? `Ready since ${relativeTime(job.updatedAt)} · not uploaded to YouTube yet`
-                  : `${job.stageLabel} · created ${relativeTime(job.createdAt)}`}
+            {job.status === "failed"
+              ? `Stopped after ${job.attempts} attempt${job.attempts === 1 ? "" : "s"} · ${relativeTime(job.updatedAt)}`
+              : ready
+                ? `Ready since ${relativeTime(job.updatedAt)} · download the video and thumbnail`
+                : `${job.stageLabel} · started ${relativeTime(job.createdAt)}`}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {job.status === "ready" ? (
-            <form action={publishJobAction}>
-              <input type="hidden" name="jobId" value={job.id} />
-              <SubmitButton className="btn btn-primary" pendingLabel="Starting…">
-                <Upload size={15} />
-                Upload to YouTube
-              </SubmitButton>
-            </form>
+          {ready ? (
+            <>
+              <a
+                href={`${downloadBase}/video.mp4?download=1`}
+                download
+                className="btn btn-primary"
+              >
+                <Download size={15} />
+                Download video
+              </a>
+              {job.thumbnailPath ? (
+                <a
+                  href={`${downloadBase}/thumbnail.jpg?download=1`}
+                  download
+                  className="btn btn-ghost"
+                >
+                  <ImageDown size={15} />
+                  Thumbnail
+                </a>
+              ) : null}
+            </>
           ) : null}
           {job.status === "failed" ? (
             <form action={retryJobAction}>
               <input type="hidden" name="jobId" value={job.id} />
               <SubmitButton className="btn btn-primary" pendingLabel="Requeueing…">
                 <RotateCcw size={15} />
-                {job.source === "upload" ? "Retry edit" : "Retry render"}
+                Retry edit
               </SubmitButton>
             </form>
-          ) : null}
-          {job.youtubeUrl ? (
-            <a
-              href={job.youtubeUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="btn btn-primary"
-            >
-              View on YouTube
-              <ExternalLink size={15} />
-            </a>
           ) : null}
           {!active ? (
             <ConfirmDialogButton
               action={deleteJobAction}
               fields={{ jobId: job.id }}
               title="Delete this job?"
-              message={
-                job.youtubeVideoId
-                  ? "This removes the job, its local render files and its log from VidPilot. The uploaded video stays live on YouTube."
-                  : "This removes the job, its local render files and its log from VidPilot. This cannot be undone."
-              }
+              message="This removes the job, its local video, thumbnail and log from VidPilot. This cannot be undone."
               confirmLabel="Delete job"
             >
               <Trash2 size={14} />
@@ -339,24 +235,12 @@ export default async function JobPage({
                     {job.status === "queued" ? "Waiting for the worker" : job.stageLabel}
                   </p>
                   <h2 className="display mt-2 text-[2.1rem] leading-[1.02] text-white">
-                    {job.status === "queued"
-                      ? job.source === "upload"
-                        ? "Your recording is next in line."
-                        : "Your video is next in line."
-                      : job.source === "upload"
-                        ? job.status === "uploading"
-                          ? "Uploading to YouTube."
-                          : "Auto-montage is running."
-                        : job.format === "short"
-                          ? "Vertical scenes are taking shape."
-                          : "Scenes are taking shape."}
+                    {job.status === "queued" ? "Your recording is next in line." : "Auto-montage is running."}
                   </h2>
                   <p className="mx-auto mt-3 max-w-sm text-xs leading-relaxed text-white/50">
-                    {job.source === "upload"
-                      ? "VidPilot removes the green background for the hook, adds music, on-screen text, effects and sound effects, then keeps the finished video in Ready."
-                      : job.provider === "magi-2"
-                        ? "Magi 2 renders each scene separately. This can take a few minutes per scene."
-                        : "The autopilot worker is building this video. Feel free to leave and come back."}
+                    VidPilot removes the green background for the hook, adds music, on-screen
+                    text, effects and sound effects, then keeps the finished video and
+                    thumbnail in Ready for download.
                   </p>
                   <div className="mx-auto mt-6 max-w-xs">
                     <div className="h-2 overflow-hidden rounded-full bg-white/10">
@@ -378,12 +262,13 @@ export default async function JobPage({
                     title={job.title}
                     seed={job.id}
                     format={job.format}
+                    imageUrl={thumbnailUrl}
                     className={`${
                       job.format === "short"
                         ? "mx-auto aspect-[9/16] w-full max-w-[250px]"
                         : "aspect-video w-full"
                     } rounded-[22px] shadow-[0_24px_48px_-30px_rgba(15,35,27,0.65)]`}
-                    label="VidPilot original"
+                    label="VidPilot edit"
                   />
                 </div>
               </div>
@@ -394,7 +279,7 @@ export default async function JobPage({
                 <div className="flex items-center gap-2 text-xs text-ink-soft">
                   <span
                     className={`h-2 w-2 rounded-full ${
-                      job.status === "published" || job.status === "ready"
+                      ready
                         ? "bg-[#53a265]"
                         : job.status === "failed"
                           ? "bg-danger"
@@ -403,11 +288,7 @@ export default async function JobPage({
                     aria-hidden="true"
                   />
                   <span className="font-semibold text-ink">{job.stageLabel}</span>
-                  {active ? (
-                    <span className="text-muted">
-                      · {job.progress}% · edits unlock when the render ends
-                    </span>
-                  ) : null}
+                  {active ? <span className="text-muted">· {job.progress}%</span> : null}
                 </div>
                 {job.durationSeconds > 0 ? (
                   <span className="inline-flex items-center gap-1.5 text-[11px] text-muted">
@@ -417,8 +298,8 @@ export default async function JobPage({
                 ) : null}
               </div>
 
-              <ol className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-4">
-                {steps.map((step, index) => {
+              <ol className="mt-5 grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-3">
+                {STEPS.map((step, index) => {
                   const state = stepState(index);
                   return (
                     <li key={step.label}>
@@ -451,93 +332,47 @@ export default async function JobPage({
                 })}
               </ol>
 
+              {ready ? (
+                <div className="mt-5 flex flex-wrap items-center gap-2 rounded-2xl border border-[#cfe7b3] bg-[#eef8e2] px-4 py-3.5 text-[13px] leading-relaxed text-[#245432]">
+                  <p className="min-w-[200px] flex-1">
+                    The video and thumbnail are ready. Download both files, then upload the
+                    video to YouTube from your account.
+                  </p>
+                  <a
+                    href={`${downloadBase}/video.mp4?download=1`}
+                    download
+                    className="btn btn-primary btn-sm"
+                  >
+                    <Download size={14} />
+                    Video
+                  </a>
+                  {job.thumbnailPath ? (
+                    <a
+                      href={`${downloadBase}/thumbnail.jpg?download=1`}
+                      download
+                      className="btn btn-ghost btn-sm"
+                    >
+                      <ImageDown size={14} />
+                      Thumbnail
+                    </a>
+                  ) : null}
+                </div>
+              ) : null}
+
               {job.error && (job.status === "failed" || job.status === "ready") ? (
                 <div className="mt-5 flex items-start gap-2.5 rounded-2xl border border-[#f2c5bb] bg-danger-soft px-4 py-3.5 text-[13px] leading-relaxed text-[#8d3827]">
                   <AlertTriangle size={17} className="mt-0.5 shrink-0" />
                   <div>
-                    <p className="font-semibold">
-                      {job.status === "ready" ? "Upload needs attention" : "This render needs attention"}
-                    </p>
+                    <p className="font-semibold">This edit needs attention</p>
                     <p className="mt-0.5 break-words">{job.error}</p>
                     <p className="mt-1.5 text-xs opacity-80">
-                      {job.status === "ready"
-                        ? "The edited video is kept. Press Upload to YouTube to try again, or check the channel connection in Channels."
-                        : job.source === "upload"
-                          ? "Fix the cause, then use Retry edit. The recording and SEO package are kept."
-                          : "Fix the cause, then use Retry render. The storyboard and SEO package are kept."}
+                      Fix the cause, then use Retry edit. The recording and upload text are kept.
                     </p>
                   </div>
                 </div>
               ) : null}
-
             </div>
           </section>
-
-          {job.source !== "upload" ? (
-          <section className="card p-5 sm:p-6">
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <p className="eyebrow">Storyboard &amp; script</p>
-                <h2 className="display mt-1.5 text-[1.85rem]">How the video unfolds</h2>
-              </div>
-              <span className="chip chip-gray">
-                {job.scenes.length} scene{job.scenes.length === 1 ? "" : "s"} ·{" "}
-                {formatSeconds(totalScenes)}
-              </span>
-            </div>
-
-            {job.scenes.length > 0 ? (
-              <ol className="mt-5 space-y-3">
-                {job.scenes.map((scene, index) => (
-                  <li
-                    key={`${job.id}-${scene.id}`}
-                    className="rounded-[22px] border border-line bg-[#fbf9f4] p-4 sm:p-5"
-                  >
-                    <div className="flex gap-4">
-                      <div className="hidden w-[92px] shrink-0 sm:block">
-                        <VideoThumb
-                          title={scene.title}
-                          seed={`${job.id}-${scene.id}`}
-                          format={job.format}
-                          className="aspect-video w-full rounded-xl"
-                          compact
-                        />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-3">
-                          <span className="inline-flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
-                            <span className="grid h-5 w-5 place-items-center rounded-full bg-ink text-[9px] font-bold text-white">
-                              {index + 1}
-                            </span>
-                            Scene {index + 1}
-                          </span>
-                          <span className="chip chip-gray">{formatSeconds(scene.duration)}</span>
-                        </div>
-                        <h3 className="mt-2 font-display text-[1.32rem] leading-tight tracking-[-0.02em]">
-                          {scene.title}
-                        </h3>
-                        <p className="mt-2 text-[13px] leading-relaxed text-ink-soft">
-                          {scene.narration}
-                        </p>
-                        <div className="mt-3 rounded-2xl border border-line bg-white/70 px-3.5 py-3">
-                          <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
-                            <Wand2 size={12} />
-                            Visual prompt
-                          </p>
-                          <p className="mt-1.5 text-[12px] leading-relaxed text-muted">
-                            {scene.visualPrompt}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <p className="mt-4 text-sm text-muted">No storyboard scenes were saved for this job.</p>
-            )}
-          </section>
-          ) : null}
 
           <section className="card p-5 sm:p-6">
             <div className="flex items-end justify-between gap-3">
@@ -598,8 +433,8 @@ export default async function JobPage({
           <section className="card p-5 sm:p-6">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <p className="eyebrow">Search optimization</p>
-                <h2 className="display mt-1.5 text-[1.85rem]">SEO package</h2>
+                <p className="eyebrow">For your YouTube upload</p>
+                <h2 className="display mt-1.5 text-[1.85rem]">Title, text &amp; tags</h2>
               </div>
               <div className="flex shrink-0 items-center gap-3">
                 <div className="text-right">
@@ -608,28 +443,13 @@ export default async function JobPage({
                     SEO score
                   </p>
                 </div>
-                <span
-                  className={`grid h-12 w-12 place-items-center rounded-full text-[11px] font-bold ${
-                    score >= 85
-                      ? "bg-[#e8f6d9] text-[#235d36]"
-                      : score >= 65
-                        ? "bg-amber-soft text-[#815a16]"
-                        : "bg-danger-soft text-danger"
-                  }`}
-                >
-                  {score >= 85 ? <ShieldCheck size={21} /> : <Search size={19} />}
-                </span>
               </div>
             </div>
 
             <div className="mt-4 flex flex-wrap items-center gap-2">
               <span
                 className={`chip ${
-                  score >= 85
-                    ? "chip-green"
-                    : score >= 65
-                      ? "chip-amber"
-                      : "chip-red"
+                  score >= 85 ? "chip-green" : score >= 65 ? "chip-amber" : "chip-red"
                 }`}
               >
                 {scoreLabel.label}
@@ -716,41 +536,33 @@ export default async function JobPage({
               <ListVideo size={18} className="mt-1 shrink-0 text-muted" />
             </div>
             <dl className="mt-5">
-              {detailRows.map((row) => (
+              {[
+                {
+                  label: "Format",
+                  value: `${job.format === "short" ? "Shorts · 9:16" : "Long-form · 16:9"} · ${formatSeconds(job.durationSeconds)}`,
+                },
+                {
+                  label: "Split",
+                  value:
+                    job.partCount > 1
+                      ? `Part ${job.partIndex + 1} of ${job.partCount} · source ${formatSeconds(Math.round(job.partStart))}–${formatSeconds(Math.round(job.partEnd))}`
+                      : "Single video",
+                },
+                { label: "Created", value: formatDateTimeLocal(job.createdAt, tz) },
+                { label: "Montage engine", value: job.provider },
+                { label: "Attempts", value: String(job.attempts) },
+              ].map((row) => (
                 <div
                   key={row.label}
                   className="flex items-start justify-between gap-4 border-b border-line py-3 text-xs last:border-b-0"
                 >
                   <dt className="shrink-0 text-muted">{row.label}</dt>
                   <dd className="min-w-0 break-words text-right font-medium text-ink">
-                    {row.label === "YouTube ID" && job.youtubeUrl ? (
-                      <a
-                        href={job.youtubeUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 font-mono text-[11px] text-forest underline underline-offset-2"
-                      >
-                        {row.value}
-                        <ExternalLink size={11} />
-                      </a>
-                    ) : (
-                      row.value
-                    )}
+                    {row.value}
                   </dd>
                 </div>
               ))}
             </dl>
-
-            {job.youtubeUrl ? (
-              <SmartLink
-                href={job.youtubeUrl}
-                external
-                className="btn btn-ghost mt-5 w-full"
-              >
-                Open video on YouTube
-                <ArrowUpRight size={15} />
-              </SmartLink>
-            ) : null}
           </section>
         </div>
       </div>

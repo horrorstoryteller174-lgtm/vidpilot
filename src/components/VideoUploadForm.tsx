@@ -21,7 +21,7 @@ interface QueueItem {
 
 const MAX_PARALLEL = 2;
 
-export default function VideoUploadForm({ channelId }: { channelId: string }) {
+export default function VideoUploadForm() {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const itemsRef = useRef<QueueItem[]>([]);
@@ -79,7 +79,6 @@ export default function VideoUploadForm({ channelId }: { channelId: string }) {
       activeRef.current += 1;
       patchItem(item.key, { status: "uploading", progress: 0, error: undefined });
       const params = new URLSearchParams({
-        channelId,
         filename: item.file.name,
         topic: topic.trim(),
       });
@@ -141,7 +140,7 @@ export default function VideoUploadForm({ channelId }: { channelId: string }) {
     },
     // startNext is stable through the ref below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [channelId, topic, patchItem, router],
+    [topic, patchItem, router],
   );
 
   const startNext = useCallback(() => {
@@ -173,7 +172,7 @@ export default function VideoUploadForm({ channelId }: { channelId: string }) {
     <div className="space-y-3.5">
       <input
         ref={inputRef}
-        id={`upload-video-${channelId}`}
+        id="upload-video"
         type="file"
         accept="video/*,.mp4,.mov,.m4v,.webm,.mkv,.avi"
         multiple
@@ -182,8 +181,8 @@ export default function VideoUploadForm({ channelId }: { channelId: string }) {
       />
 
       <label
-        htmlFor={`upload-video-${channelId}`}
-        className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-line-strong bg-[#fbf9f4] px-4 py-6 text-center transition-colors hover:border-forest/35 hover:bg-[#f7f5ee]"
+        htmlFor="upload-video"
+        className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-line-strong bg-[#fbf9f4] px-4 py-7 text-center transition-colors hover:border-forest/35 hover:bg-[#f7f5ee]"
         onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => {
           event.preventDefault();
@@ -257,11 +256,11 @@ export default function VideoUploadForm({ channelId }: { channelId: string }) {
       ) : null}
 
       <div>
-        <label className="field-label" htmlFor={`upload-topic-${channelId}`}>
+        <label className="field-label" htmlFor="upload-topic">
           Video topic or title <span className="normal-case tracking-normal text-muted/70">(optional)</span>
         </label>
         <input
-          id={`upload-topic-${channelId}`}
+          id="upload-topic"
           className="input"
           value={topic}
           onChange={(event) => setTopic(event.target.value)}
@@ -269,7 +268,7 @@ export default function VideoUploadForm({ channelId }: { channelId: string }) {
           maxLength={100}
         />
         <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
-          It is used for all videos in this upload. Leave it empty and VidPilot uses the file name and your channel niche.
+          It is used for the on-screen hook text, title and tags. Leave it empty and VidPilot uses the file name.
         </p>
       </div>
 
@@ -308,8 +307,8 @@ export default function VideoUploadForm({ channelId }: { channelId: string }) {
         </button>
         <p className="text-[11px] leading-relaxed text-muted">
           Pick several videos and upload them together. VidPilot edits them in the background
-          (music, text, effects, green-screen hook) and keeps the finished 4:00–6:00 videos in
-          Ready. Nothing uploads to YouTube until you press upload.
+          (green-screen hook, music, on-screen text, effects) and keeps the finished 2–3 minute
+          videos with thumbnails in Ready for download.
         </p>
       </div>
     </div>

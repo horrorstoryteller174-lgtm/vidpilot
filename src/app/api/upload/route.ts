@@ -20,11 +20,9 @@ function jsonError(message: string, status: number): Response {
 
 export async function POST(request: Request): Promise<Response> {
   const url = new URL(request.url);
-  const channelId = (url.searchParams.get("channelId") ?? "").trim();
   const topic = (url.searchParams.get("topic") ?? "").trim().slice(0, 100);
   const filename = (url.searchParams.get("filename") ?? "").trim().slice(0, 200);
 
-  if (!channelId) return jsonError("Pick a channel first.", 400);
   if (!filename) return jsonError("The uploaded file has no name.", 400);
   const ext = path.extname(filename).toLowerCase();
   if (!ALLOWED_EXTENSIONS.has(ext)) {
@@ -32,8 +30,7 @@ export async function POST(request: Request): Promise<Response> {
   }
   if (!request.body) return jsonError("The upload was empty.", 400);
 
-  // The file is streamed straight to disk with no size limit. Disk space is
-  // the only practical bound; YouTube accepts files up to 256 GB.
+  // The file is streamed straight to disk with no size limit.
   const incomingDir = path.join(getMediaDir(), "_incoming");
   await mkdir(incomingDir, { recursive: true });
   const tempPath = path.join(incomingDir, `${randomToken(12)}${ext}`);
@@ -66,7 +63,7 @@ export async function POST(request: Request): Promise<Response> {
 
   const sourceHash = hasher.digest("hex");
   try {
-    const { jobIds } = await createUploadJob({ channelId, tempPath, filename, topic, sourceHash });
+    const { jobIds } = await createUploadJob({ tempPath, filename, topic, sourceHash });
     console.log(`[upload] Created jobs ${jobIds.join(", ")} for ${filename}.`);
     void tick().catch((error) => {
       console.warn("[upload] Could not start the worker immediately:", error);

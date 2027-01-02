@@ -2,28 +2,19 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import {
-  ChartNoAxesCombined,
-  Clapperboard,
-  LayoutDashboard,
-  MonitorPlay,
-  Sparkles,
-  TrendingUp,
-} from "lucide-react";
+import { Clapperboard, ListVideo } from "lucide-react";
 
 const ITEMS = [
-  { href: "/", label: "Overview", icon: LayoutDashboard },
-  { href: "/pipeline", label: "Pipeline", icon: Clapperboard },
-  { href: "/analytics", label: "Analytics", icon: ChartNoAxesCombined },
-  { href: "/trends", label: "Trends", icon: TrendingUp },
-  { href: "/coach", label: "Coach", icon: Sparkles },
-  { href: "/channels", label: "Channels", icon: MonitorPlay },
+  { href: "/", label: "Auto montage", icon: Clapperboard },
+  { href: "/pipeline", label: "Queue", icon: ListVideo },
 ];
 
 export default function NavLinks({ variant = "sidebar" }: { variant?: "sidebar" | "mobile" }) {
   const pathname = usePathname();
   const isActive = (href: string) =>
-    href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
+    href === "/"
+      ? pathname === "/"
+      : pathname === href || pathname.startsWith(`${href}/`);
 
   if (variant === "mobile") {
     return (

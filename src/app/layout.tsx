@@ -5,34 +5,23 @@ import { GeistMono } from "geist/font/mono";
 import "@fontsource-variable/fraunces";
 import "./globals.css";
 import AppShell from "@/components/AppShell";
-import { getAutomation, listChannels } from "@/lib/data";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: {
-    default: "VidPilot — YouTube on autopilot",
+    default: "VidPilot — Auto montage studio",
     template: "%s · VidPilot",
   },
   description:
-    "VidPilot plans, renders, optimizes, uploads and improves YouTube videos without manual work.",
+    "Upload a screen recording and get a 2–3 minute edited video with a thumbnail, ready to download.",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
-  const channels = listChannels();
-  const activeChannel = channels.find((channel) => channel.isActive) ?? channels[0];
-  const automation = activeChannel ? getAutomation(activeChannel.id) : null;
-
   return (
     <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable}`}>
       <body>
-        <AppShell
-          channels={channels}
-          activeChannel={activeChannel}
-          automation={automation}
-        >
-          {children}
-        </AppShell>
+        <AppShell>{children}</AppShell>
       </body>
     </html>
   );

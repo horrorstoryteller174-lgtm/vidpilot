@@ -8,8 +8,8 @@ export interface SplitPart {
   end: number;
 }
 
-const MIN_PART_SECONDS = 240; // 4:00
-const MAX_PART_SECONDS = 360; // 6:00
+const MIN_PART_SECONDS = 120; // 2:00
+const MAX_PART_SECONDS = 180; // 3:00
 const SHORT_SECONDS = 58;
 
 function seededRandom(seed: number): () => number {
@@ -25,8 +25,8 @@ function seededRandom(seed: number): () => number {
 
 /**
  * Splits a long source into as many finished videos as possible where every
- * video is between 4:00 and 6:00. Part lengths are random whole seconds, so
- * two parts are rarely the same length (e.g. 4:07, 5:11, 4:32).
+ * video is between 2:00 and 3:00. Part lengths are random whole seconds, so
+ * two parts are rarely the same length (e.g. 2:07, 2:41, 2:32).
  */
 export function planSplitParts(
   durationSeconds: number,
@@ -47,7 +47,7 @@ export function planSplitParts(
   const random = seededRandom(seed);
   const count = Math.max(1, Math.floor(duration / MIN_PART_SECONDS));
   if (count === 1) {
-    // 6:00 to 8:00 source: one video, random length inside 4:00-6:00.
+    // 3:00 to 4:00 source: one video, random length inside 2:00-3:00.
     const target = Math.round(MIN_PART_SECONDS + random() * (MAX_PART_SECONDS - MIN_PART_SECONDS));
     return [{ index: 0, start: 0, end: Math.min(duration, target) }];
   }

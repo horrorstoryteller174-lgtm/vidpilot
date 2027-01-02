@@ -492,7 +492,7 @@ export async function detectGreenIntro(
 function buildAssFile(input: {
   hook: string;
   captions: string[];
-  highlights: number[];
+  captionTimes: number[];
   format: "long" | "short";
 }): string {
   const long = input.format === "long";
@@ -528,7 +528,7 @@ function buildAssFile(input: {
     );
   }
   const safeCaptions = input.captions.map((caption) => assText(caption).toUpperCase());
-  input.highlights.forEach((time, index) => {
+  input.captionTimes.forEach((time, index) => {
     const caption = safeCaptions[index % Math.max(1, safeCaptions.length)];
     if (!caption) return;
     const text = wrapOverlayText(caption, long ? 24 : 18);
@@ -611,13 +611,26 @@ export async function renderEditedVideo(
     highlights = [];
   }
 
+  // Captions run through the whole video: one at every loud highlight and one
+  // roughly every 14 seconds so there is always something on screen.
+  const captionSet = new Set<number>(highlights);
+  const captionStart = Math.max(5, greenSeconds + 4);
+  for (let time = captionStart; time <= partDur - 4; time += 14) {
+    const rounded = Math.round(time * 10) / 10;
+    const tooClose = [...captionSet].some((existing) => Math.abs(existing - rounded) < 4.5);
+    if (!tooClose) captionSet.add(rounded);
+    if (captionSet.size >= 14) break;
+  }
+  const captionTimes = [...captionSet].sort((a, b) => a - b);
+  const highlightSet = new Set(highlights);
+
   await mkdir(input.workDir, { recursive: true });
   await mkdir(path.dirname(input.outputPath), { recursive: true });
 
   const assPath = path.join(input.workDir, "overlay.ass");
   await writeFile(
     assPath,
-    buildAssFile({ hook, captions, highlights, format: input.format }),
+    buildAssFile({ hook, captions, captionTimes, format: input.format }),
     "utf8",
   );
   const fontCache = path.join(input.workDir, "fontcache");
@@ -643,14 +656,19 @@ export async function renderEditedVideo(
   if (greenSeconds > 1) {
     cues.push({ file: "sfx-whoosh.mp3", time: Math.max(0, greenSeconds - 0.55), volume: 0.4 });
   }
-  highlights.forEach((time, index) => {
-    if (time > 0.6) {
+  captionTimes.forEach((time, index) => {
+    const isHighlight = highlightSet.has(time);
+    if (isHighlight && time > 0.6) {
       cues.push({ file: "sfx-whoosh.mp3", time: Math.max(0, time - 0.55), volume: 0.4 });
     }
     cues.push({
-      file: index % 2 === 0 ? "sfx-impact.mp3" : "sfx-pop.mp3",
+      file: isHighlight
+        ? index % 2 === 0
+          ? "sfx-impact.mp3"
+          : "sfx-pop.mp3"
+        : "sfx-pop.mp3",
       time,
-      volume: index % 2 === 0 ? 0.45 : 0.4,
+      volume: isHighlight ? (index % 2 === 0 ? 0.45 : 0.4) : 0.28,
     });
   });
 
@@ -674,10 +692,12 @@ export async function renderEditedVideo(
     .join("+");
   const focused = (withSubtitles: boolean) => {
     const parts = [
-      "eq=contrast=1.08:saturation=1.16:brightness=0.02",
+      "eq=contrast=1.12:saturation=1.24:brightness=0.02",
+      "vignette=PI/5",
       `crop=iw-48:ih-48:x='(iw-ow)/2+(${shakeX || "0"})':y='(ih-oh)/2+(${shakeY || "0"})'`,
       `scale=${W}:${H}`,
       "setsar=1",
+      "drawbox=x=0:y=0:w=iw:h=ih:color=white@0.5:t=fill:enable='between(t,0.10,0.22)'",
     ];
     for (const time of mainHighlights) {
       parts.push(
@@ -743,7 +763,7 @@ export async function renderEditedVideo(
     args.push("-stream_loop", "-1", "-i", musicPath);
     const fadeOut = Math.max(0, partDur - 1.5).toFixed(2);
     filters.push(
-      `[${inputIndex}:a]atrim=start=0:end=${partDur.toFixed(3)},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume=0.17,afade=t=in:st=0:d=0.8,afade=t=out:st=${fadeOut}:d=1.5[amus]`,
+      `[${inputIndex}:a]atrim=start=0:end=${partDur.toFixed(3)},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume=0.21,afade=t=in:st=0:d=0.8,afade=t=out:st=${fadeOut}:d=1.5[amus]`,
     );
     mixInputs.push("[amus]");
     inputIndex += 1;

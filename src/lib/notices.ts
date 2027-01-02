@@ -31,18 +31,9 @@ export function flashFromSearch(
     dismissed: "Suggestion dismissed. The system will not bring it back unless the data changes.",
     coach: "Coach experiment added to the render queue.",
     created: "Video created. The worker will start it within a few seconds.",
-    uploaded: "Recording received. VidPilot edits the video now and keeps it in Ready until you press upload.",
-    publishing: "Upload to YouTube started. This page updates itself when it finishes.",
+    uploaded: "Recording received. VidPilot edits the video now and keeps it in Ready for download.",
     retry: "Job queued for another attempt.",
-    deleted: "Job removed from this dashboard. Any upload on YouTube stays live.",
-    removed: "Channel removed from VidPilot.",
-    connected: "YouTube channel connected. Analytics are syncing in the background.",
-    reconnected: "YouTube channel reconnected with fresh credentials.",
-    analytics_refreshed: "Analytics refreshed from YouTube.",
-    monitor_refreshed: "Live channel status refreshed from YouTube.",
-    trends_refreshed: "Trends refreshed from YouTube.",
-    worker_checked: "Schedule checked. Due jobs are now in the queue.",
-    already_handled: "That suggestion was already handled."
+    deleted: "Job removed from the studio.",
   };
   return { type: "success", message: fallback[notice] ?? "Done." };
 }
